@@ -40,19 +40,21 @@ Detection, OCR, inpainting, and typesetting run on your computer. When you selec
 | --- | --- |
 | <img src="assets/readme/editor.webp" width="470" alt="Light-theme bubble editor with editable text and fonts"> | <img src="assets/readme/restore.webp" width="470" alt="Light-theme artwork restoration view with painting, erase, and pan tools"> |
 
-<details>
-<summary>First-run OpenRouter guide</summary>
-<br>
-<img src="assets/readme/guide.webp" width="960" alt="Light-theme illustrated OpenRouter API key guide">
-</details>
+### First-run OpenRouter guide
 
-<details>
-<summary>Batch import, provider settings, and export</summary>
-<br>
+<img src="assets/readme/guide.webp" width="960" alt="Light-theme illustrated OpenRouter API key guide">
+
+### Batch import
+
 <img src="assets/readme/import.webp" width="960" alt="Light-theme batch import with single-image, bulk, and ZIP modes and source and target language controls">
+
+### Provider settings
+
 <img src="assets/readme/provider.webp" width="960" alt="Light-theme API settings with a provider selector, blank access key and model fields, and a Test key button">
+
+### Export
+
 <img src="assets/readme/export.webp" width="960" alt="Light-theme export menu showing image download, PDF export, and editable project options">
-</details>
 
 ## Install on Windows
 
@@ -89,8 +91,7 @@ npm --prefix gui ci
 
 Add `--cpu` to `setup_env.py` to select CPU wheels. The development UI uses port 3005 and the local API binds to `127.0.0.1:8000`. Models may download on first use.
 
-<details>
-<summary>Build the Windows desktop app</summary>
+### Build the Windows desktop app
 
 Install the Rust stable MSVC toolchain, C++ Build Tools with the Windows SDK, and WebView2. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
@@ -106,8 +107,6 @@ npm run tauri -- build --target x86_64-pc-windows-msvc --config src-tauri/tauri.
 ```
 
 The installer appears in `gui/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`.
-
-</details>
 
 ## Support
 
