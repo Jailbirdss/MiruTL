@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "resources": { "target/backend-payload.zip": "backend-payload.zip" },
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "compression": "none",
+        "installerHooks": "installer-hooks.nsh"
+      }
+    }
+  }
+}

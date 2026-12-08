@@ -1,0 +1,35 @@
+# ============================================================
+# requirements.txt — base packages (tanpa torch & paddle)
+# torch & paddlepaddle diinstall terpisah via setup_env.py
+# karena butuh index URL berbeda tergantung GPU/CPU
+# ============================================================
+
+# --- Core ML / Vision ---
+transformers>=4.40.0          # load RT-DETR detector dari HuggingFace
+huggingface_hub>=0.23.0       # download & cache model HuggingFace
+timm>=0.9.0                   # backbone dependency beberapa model HF
+torchvision>=0.18.0           # image transforms (diinstall via setup_env.py, listed here for ref)
+
+# --- OCR ---
+manga-ocr>=0.1.11             # OCR Jepang, handle vertical text
+easyocr>=1.7.0                # OCR Korea & Cina (backend torch, nggak konflik DLL)
+
+# --- Inpainting ---
+simple-lama-inpainting>=0.1.0  # LaMa inpainting, jauh lebih rapi dari cv2 untuk background bertekstur
+
+# --- Image Processing ---
+opencv-python>=4.9.0          # image ops, mask generation, fallback inpaint (cv2.inpaint)
+Pillow>=10.3.0                # render teks, image compositing
+
+# --- Utilities ---
+python-dotenv>=1.0.0          # load .env untuk API keys (Fase 2)
+requests>=2.31.0              # download font, misc HTTP
+numpy>=1.26.0                 # array ops
+tqdm>=4.66.0                  # progress bar saat download/proses batch
+psutil>=5.9.0                  # backend health and device information
+
+# --- Web Server (GUI API) ---
+fastapi>=0.110.0              # REST API server untuk GUI
+uvicorn>=0.29.0               # ASGI server runner
+python-multipart>=0.0.9       # handle file upload di FastAPI
+

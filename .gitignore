@@ -1,0 +1,59 @@
+# Environment & secrets
+.env
+*.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+.venv/
+venv/
+env/
+
+# Output files (jangan commit hasil translate)
+output/
+
+# Model cache (besar, di-download ulang saat butuh)
+# HuggingFace cache ada di %USERPROFILE%/.cache/huggingface/, tidak di sini
+
+# Local test images and working screenshots
+/test_images/
+/pipeline/Readme/
+
+# Scratch files
+scratch/
+/pipeline/Tutorial/
+/Goals.md
+/MEMORY.md
+/HANDOVER.md
+/CHANGELOG.md
+/CONTRIBUTING.md
+/SECURITY.md
+/gui/README.md
+/gui/AGENTS.md
+/gui/CLAUDE.md
+/gui/audit-report*.json
+
+# IDE
+.vscode/
+.idea/
+# Uploads & Temp
+uploads/
+
+# Node.js / Next.js GUI
+node_modules/
+.next/
+gui/node_modules/
+gui/.next/
+gui/out/
+
+# Unused Next.js starter assets in existing checkouts
+/gui/public/file.svg
+/gui/public/globe.svg
+/gui/public/next.svg
+/gui/public/vercel.svg
+/gui/public/window.svg
+

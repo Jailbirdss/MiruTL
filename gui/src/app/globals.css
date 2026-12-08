@@ -1,0 +1,210 @@
+@import "tailwindcss";
+
+:root {
+  --support-banner-height: 56px;
+  --app-header-height: calc(56px + var(--support-banner-height));
+  /* Surface / background */
+  --background: #F8F7FB;
+  --surface: #FFFFFF;
+  --surface-muted: #F1F0F6;
+
+  /* Border / divider */
+  --border: #E7E5EE;
+  --border-strong: #D6D3E0;
+
+  /* Text (WCAG AA) */
+  --fg: #1C1B22;
+  --fg-muted: #55535F;
+  --fg-subtle: #8B8896;
+
+  /* Accent — lavender / soft desaturated purple */
+  --accent-50: #F4F1FB;
+  --accent-100: #E9E3F7;
+  --accent-300: #C4B5E8;
+  --accent-500: #8B6FD6;
+  --accent-600: #7357C4;
+  --accent-fg: #FFFFFF;
+
+  /* Semantics */
+  --success: #4B9B6E;
+  --success-bg: #E7F3EC;
+  --warning: #C08A3E;
+  --warning-bg: #F7EEDD;
+  --error: #C4574F;
+  --error-bg: #F7E7E5;
+  --info: #5B7CC4;
+  --info-bg: #E6ECF7;
+
+  /* Radius */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+}
+
+.dark {
+  --background: #14131A;
+  --surface: #1C1B23;
+  --surface-muted: #24232D;
+  --border: #2E2C39;
+  --border-strong: #3B3949;
+  --fg: #EDECF2;
+  --fg-muted: #A9A6B5;
+  --fg-subtle: #7B7889;
+  --accent-50: #221D33;
+  --accent-100: #2B2440;
+  --accent-300: #6E5AA8;
+  --accent-500: #9B82E0;
+  --accent-600: #A88FEA;
+  --accent-fg: #16121F;
+
+  --success: #6FBF92;
+  --success-bg: #16281F;
+  --warning: #D9A961;
+  --warning-bg: #2A2116;
+  --error: #E0817A;
+  --error-bg: #2C1A19;
+  --info: #86A3E0;
+  --info-bg: #1A2033;
+}
+
+@font-face {
+  font-family: 'Anime Ace';
+  src: url('/fonts/AnimeAce.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Comic Neue';
+  src: url('/fonts/ComicNeue-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Bangers';
+  src: url('/fonts/Bangers-Regular.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Anton';
+  src: url('/fonts/Anton-Regular.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Cinzel Decorative';
+  src: url('/fonts/CinzelDecorative-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Cinzel';
+  src: url('/fonts/Cinzel-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'EB Garamond';
+  src: url('/fonts/EBGaramond-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Kalam';
+  src: url('/fonts/Kalam-Bold.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Caveat';
+  src: url('/fonts/Caveat-Bold.ttf') format('truetype');
+}
+
+body {
+  background-color: var(--background);
+
+  color: var(--fg);
+  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  min-height: 100vh;
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 220ms ease, color 220ms ease;
+}
+
+/* Custom Utilities */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-subtle);
+}
+
+/* Keyframes for Shimmer Skeleton */
+@keyframes shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+.animate-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.animate-shimmer::after {
+  position: absolute;
+  top: 0; right: 0; bottom: 0; left: 0;
+  transform: translateX(-100%);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0,
+    rgba(255, 255, 255, 0.15) 20%,
+    rgba(255, 255, 255, 0.3) 60%,
+    rgba(255, 255, 255, 0)
+  );
+  animation: shimmer 1.4s infinite;
+  content: '';
+}
+
+/* Hide Edge/IE/Chrome native password reveal icon & clear button */
+input::-ms-reveal,
+input::-ms-clear {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+input::-webkit-contacts-auto-fill-button,
+input::-webkit-credentials-auto-fill-button {
+  visibility: hidden !important;
+  pointer-events: none !important;
+  position: absolute !important;
+  right: 0 !important;
+}
+
+.api-guide-dialog::backdrop {
+  background: rgb(13 11 21 / 65%);
+  opacity: 0;
+  transition: opacity 280ms ease;
+}
+
+.studio-support-banner {
+  background: linear-gradient(105deg, var(--accent-50), var(--accent-100) 52%, var(--accent-50));
+  border-bottom: 1px solid var(--accent-300);
+}
+
+.api-guide-dialog[open][data-visible="true"]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  .api-guide-dialog[open][data-visible="true"]::backdrop {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .api-guide-dialog::backdrop {
+    transition: none;
+  }
+}
