@@ -27,7 +27,7 @@ Detection, OCR, inpainting, and typesetting run on your computer. When you selec
 | **Compare slider** | Slide between the aligned original and translated page to review lettering placement and cleaned artwork. |
 | **Bubble editor** | Edit wording, font, size, color, rotation, and position for individual bubbles. |
 | **Artwork restoration** | Recover original artwork with the restore brush or paint over leftover text with a custom color. |
-| **Batch and export** | Import images or ZIP archives, reorder pages, and export a single image, ZIP, or CBZ. Save editable work as a `.mirutl` project. |
+| **Batch and export** | Import images or ZIP archives, reorder pages, and export images, PDF, ZIP, or CBZ. Save editable work as a `.mirutl` project. |
 | **Illustrated onboarding** | Follow the first-run OpenRouter guide, then test your selected model in Settings. |
 
 ## Gallery
@@ -44,6 +44,14 @@ Detection, OCR, inpainting, and typesetting run on your computer. When you selec
 <summary>First-run OpenRouter guide</summary>
 <br>
 <img src="assets/readme/guide.webp" width="960" alt="Light-theme illustrated OpenRouter API key guide">
+</details>
+
+<details>
+<summary>Batch import, provider settings, and export</summary>
+<br>
+<img src="assets/readme/import.webp" width="960" alt="Light-theme batch import with single-image, bulk, and ZIP modes and source and target language controls">
+<img src="assets/readme/provider.webp" width="960" alt="Light-theme API settings with a provider selector, blank access key and model fields, and a Test key button">
+<img src="assets/readme/export.webp" width="960" alt="Light-theme export menu showing image download, PDF export, and editable project options">
 </details>
 
 ## Install on Windows
