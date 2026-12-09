@@ -10,13 +10,26 @@ import { UpdateDialog } from "./update-dialog";
 import { ArrowRight, ArrowUpRight, Download, NotebookText, RefreshCw } from "lucide-react";
 
 const RELEASES = "https://github.com/Jailbirdss/MiruTL/releases";
-const APP_VERSION = process.env.NEXT_PUBLIC_MIRUTL_VERSION || "0.1.5";
+const APP_VERSION = process.env.NEXT_PUBLIC_MIRUTL_VERSION || "0.1.6";
 const AUTO_INSTALL = "mirutl_auto_install";
 const UPDATE_INTERVAL_MS = 15 * 60 * 1000;
 const announcedVersions = new Set<string>();
 const markUpdateShown = (version: string) => { announcedVersions.add(version); };
 
 const NOTES = [
+  {
+    version: "0.1.6",
+    en: [
+      "Preview translation history with thumbnails and choose how many recent jobs to show.",
+      "Test providers with a sample translation and use local endpoints without a key when supported.",
+      "Automatic update installation is opt-in and waits for active translation to finish.",
+    ],
+    id: [
+      "Lihat thumbnail terjemahan dan atur jumlah pekerjaan terbaru di riwayat.",
+      "Uji provider dengan contoh terjemahan dan gunakan endpoint lokal tanpa key jika didukung.",
+      "Pemasangan update otomatis hanya berjalan jika diaktifkan dan setelah terjemahan selesai.",
+    ],
+  },
   {
     version: "0.1.5",
     en: ["Get a notification when a new version is available and choose when to install it.", "Follow the first-run Studio tour to find the import, language, and translation controls.", "The interface follows your device language by default."],
@@ -166,7 +179,7 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
     };
   }, [checkUpdate]);
 
-  const install = useCallback(async (version: string) => {
+  const install = useCallback(async (version: string, automatic = false) => {
     if (installing.current || checking.current) return;
     installing.current = true;
     onInstalling(true);
@@ -177,6 +190,7 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
         setStatus("busy");
         return;
       }
+      if (automatic) automaticAttempt.current = version;
       await invoke("install_mirutl_update", { version });
     } catch {
       setStatus("error");
@@ -188,10 +202,30 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
 
   useEffect(() => {
     if (installable && autoInstall && available && status === "available" && canInstall && automaticAttempt.current !== available) {
-      automaticAttempt.current = available;
-      void install(available);
+      void install(available, true);
     }
   }, [installable, autoInstall, available, status, canInstall, install]);
+
+  useEffect(() => {
+    if (!installable || !autoInstall || !available || !canInstall || status !== "busy") return;
+    const controller = new AbortController();
+    const interval = window.setInterval(async () => {
+      try {
+        const response = await studioRequest("/api/translation-status", {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(2500)]),
+        });
+        if (!(await response.json()).running && !controller.signal.aborted) {
+          setStatus((current) => current === "busy" ? "available" : current);
+        }
+      } catch {
+        // Keep waiting while the backend is unreachable.
+      }
+    }, 3000);
+    return () => {
+      controller.abort();
+      window.clearInterval(interval);
+    };
+  }, [installable, autoInstall, available, canInstall, status]);
 
   const statuses = {
     idle: "",
@@ -284,16 +318,18 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
               setAutoInstall(event.target.checked);
               localStorage.setItem(AUTO_INSTALL, String(event.target.checked));
             }} />
-            {isEn ? "Install updates automatically when idle" : "Pasang pembaruan otomatis saat aplikasi idle"}
+            {isEn ? "Install updates automatically when available" : "Pasang pembaruan otomatis jika tersedia"}
           </label>
         )}
-        {status !== "available" && statuses[status] && <p role="status" className="mt-2 text-xs text-[var(--fg-muted)]">{statuses[status]}</p>}
+        {status !== "available" && !(autoInstall && status === "busy") && statuses[status] && (
+          <p role="status" className="mt-2 text-xs text-[var(--fg-muted)]">{statuses[status]}</p>
+        )}
       </div>
       {notice && notice === available && (
         <UpdateDialog key={notice}
           current={APP_VERSION} available={notice} releaseUrl={releaseUrl}
           installable={installable} canInstall={canInstall && status !== "checking"} installing={status === "installing"}
-          statusMessage={status === "installing" || status === "error" || status === "busy" ? statuses[status] : busyMessage}
+          statusMessage={status === "installing" || status === "error" || (!autoInstall && status === "busy") ? statuses[status] : autoInstall ? undefined : busyMessage}
           onInstall={() => void install(notice)} onLater={() => setNotice(null)} onShown={markUpdateShown}
         />
       )}

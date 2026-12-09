@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile
+from PIL import Image, ImageOps
 from pydantic import BaseModel
 
 
@@ -106,6 +107,36 @@ class StudioJobs:
             raise HTTPException(404, "Halaman tidak ditemukan.")
         page = job["pages"][index]
         return job, page, self._folder(job_id) / page["file"]
+
+    def thumbnail(self, job_id: UUID) -> bytes:
+        job = self.get(job_id)
+        folder = self._folder(job_id)
+        sources = []
+        for index, page in enumerate(job["pages"]):
+            if page["result"] is not None and page["result"].get("outcome") != "no_text":
+                stem = Path(page["file"]).stem
+                sources.append((self.output / stem / f"{stem}_result.jpg", folder / f"thumbnail-result-{index}.jpg"))
+                break
+        sources.append((folder / job["pages"][0]["file"], folder / "thumbnail-original.jpg"))
+
+        for source, cache in sources:
+            temporary = folder / f"thumbnail-{uuid4().hex}.tmp"
+            try:
+                source_mtime = source.stat().st_mtime_ns
+                if cache.is_file() and cache.stat().st_mtime_ns >= source_mtime:
+                    return cache.read_bytes()
+                with Image.open(source) as image:
+                    image.thumbnail((192, 192))
+                    ImageOps.exif_transpose(image, in_place=True)
+                    image.convert("RGB").save(temporary, format="JPEG", quality=82)
+                preview = temporary.read_bytes()
+                temporary.replace(cache)
+                return preview
+            except (OSError, ValueError, Image.DecompressionBombError):
+                continue
+            finally:
+                temporary.unlink(missing_ok=True)
+        raise HTTPException(404, "Pratinjau gambar tidak tersedia.")
 
     def finish_page(self, job_id: UUID, job: dict, index: int, result: dict):
         job["pages"][index]["result"] = result

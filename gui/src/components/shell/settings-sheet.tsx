@@ -8,6 +8,7 @@ import { languagePreference, useI18n, type LanguagePreference } from "@/lib/i18n
 import { CustomSelect, type SelectGroup, type SelectOption } from "@/components/ui/custom-select";
 import { duration, ease } from "@/lib/motion";
 import type { ProviderPreset } from "@/lib/api-settings";
+import { BACKEND_URL } from "@/lib/studio-jobs";
 import { donationLinks } from "@/lib/support-links";
 import {
   X,
@@ -129,7 +130,6 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [newOrigTerm, setNewOrigTerm] = useState("");
   const [newTransTerm, setNewTransTerm] = useState("");
 
-  const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "http://127.0.0.1:8000";
   const [customFonts, setCustomFonts] = useState<Array<{ name: string; file: string; url: string; is_custom: boolean }>>([]);
   const [isUploadingFont, setIsUploadingFont] = useState(false);
 
@@ -343,19 +343,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       if (controller.signal.aborted) return;
       if (res.ok && data.status === "success") {
         setTestStatus("success");
-        if (isEn && service !== "openrouter" && service !== "custom") {
-          const label = data.key_label ? ` (${data.key_label})` : "";
-          setTestMessage(`API Key Valid & Active!${label}`);
-        } else {
-          setTestMessage(data.message || t.settings.testSuccess);
-        }
+        setTestMessage(t.settings.testSuccess);
       } else {
         setTestStatus("failed");
-        if (isEn) {
-          setTestMessage(data.message || data.detail || "API Key verification failed");
-        } else {
-          setTestMessage(data.message || data.detail || t.settings.testFailed);
-        }
+        setTestMessage(typeof data.message === "string" ? data.message : t.settings.testFailed);
       }
     } catch {
       if (controller.signal.aborted) return;
@@ -509,6 +500,12 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     { value: "gemini", label: "Google Gemini" },
     { value: "custom", label: "Custom Endpoint" },
   ];
+  const savedProvider = serviceOptionsList.find(({ value }) => value === initialSettings.service)?.label
+    ?? initialSettings.service;
+  const hasUnsavedConnection = service !== initialSettings.service
+    || apiKey.trim() !== initialSettings.apiKey
+    || modelId.trim() !== initialSettings.modelId
+    || endpointUrl.trim() !== initialSettings.endpointUrl;
 
   const languageAppOptions = [
     { value: "system", label: isEn ? "Follow device language" : "Ikuti bahasa perangkat" },
@@ -635,9 +632,6 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                   transition={{ duration: 0.2 }}
                   className="space-y-4"
                 >
-                  <button type="button" onClick={onOpenApiGuide} className="text-sm font-semibold text-[var(--accent-600)] hover:underline">
-                    {isEn ? "How to get an API key" : "Cara mendapatkan API key"}
-                  </button>
                   <div>
                     <label className="text-[13px] font-bold block mb-1.5">
                       {t.settings.labelServiceSelect}
@@ -647,11 +641,25 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                       value={service}
                       onChange={handleServiceChange}
                     />
+                    {hasUnsavedConnection && (
+                      <p className="mt-2 text-xs text-[var(--fg-muted)]">
+                        {isEn
+                          ? `Translation uses the saved ${savedProvider} settings. Save changes to use this configuration.`
+                          : `Terjemahan memakai setelan ${savedProvider} yang tersimpan. Simpan perubahan untuk memakai konfigurasi ini.`}
+                      </p>
+                    )}
                   </div>
+                  {service === "openrouter" && (
+                    <button type="button" onClick={onOpenApiGuide} className="text-sm font-semibold text-[var(--accent-600)] hover:underline">
+                      {isEn ? "How to get an OpenRouter key" : "Cara mendapatkan key OpenRouter"}
+                    </button>
+                  )}
 
                   <div className="space-y-1.5">
                     <label className="text-[13px] font-bold block">
-                      {t.settings.labelApiKey}
+                      {service === "custom"
+                        ? (isEn ? "Access key (optional)" : "API key (opsional)")
+                        : t.settings.labelApiKey}
                     </label>
                     <div className="relative flex items-center">
                       <input
@@ -681,7 +689,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                       </div>
                     </div>
                     <p className="text-[12px] text-[var(--fg-subtle)]">
-                      {t.settings.explanationApiKey}
+                      {service === "custom"
+                        ? (isEn
+                          ? "Leave this blank if your local endpoint allows requests without a key."
+                          : "Kosongkan kolom ini jika endpoint lokal bisa diakses tanpa key.")
+                        : t.settings.explanationApiKey}
                     </p>
                   </div>
 
@@ -769,11 +781,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
                   {/* High-Visibility Status Alert Banner & Test Key Button */}
                   <div className="pt-3 space-y-3 border-t border-[var(--border)]">
-                    {(service === "openrouter" || service === "custom") && (
-                      <p className="text-xs text-[var(--fg-subtle)]">
-                        {isEn ? "Sends a short prompt to the selected model and uses provider quota." : "Mengirim pesan singkat ke model yang dipilih dan memakai kuota provider."}
-                      </p>
-                    )}
+                    <p className="text-xs text-[var(--fg-subtle)]">
+                      {isEn
+                        ? "Sends a short translation request to the selected model and may use provider quota."
+                        : "Mengirim permintaan terjemahan singkat ke model yang dipilih dan bisa memakai kuota provider."}
+                    </p>
                     <div className="flex items-center justify-between">
                       <button
                         type="button"

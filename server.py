@@ -34,7 +34,7 @@ import psutil
 import torch  # type: ignore[import-untyped]
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -49,7 +49,7 @@ logger = logging.getLogger("server")
 from pipeline.core import run_pipeline
 from pipeline.config import OUTPUT_DIR, FONT_CANDIDATES
 from pipeline.detector import BubbleDetection
-from pipeline.translator import TranslationError, TranslationResult, check_chat_status, custom_chat_endpoint, get_translator
+from pipeline.translator import TranslationError, TranslationResult, get_translator
 from pipeline.renderer import render_translations
 from studio_jobs import IMAGE_EXTENSIONS, JobOptions, StudioJobs
 
@@ -297,6 +297,11 @@ def get_job(job_id: UUID):
 def get_job_source(job_id: UUID, index: int):
     _, _, source = JOBS.page(job_id, index)
     return FileResponse(source)
+
+
+@app.get("/api/jobs/{job_id}/thumbnail")
+def get_job_thumbnail(job_id: UUID):
+    return Response(JOBS.thumbnail(job_id), media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"})
 
 
 @app.delete("/api/jobs/{job_id}", status_code=204)
@@ -550,7 +555,7 @@ async def translate_image_stream(
                     cancel_event=CANCEL_EVENT,
                     translator_factory=lambda: get_translator(
                         provider=service, api_key=api_key, model=model_id,
-                        endpoint=endpoint_url, require_provider=True,
+                        endpoint=endpoint_url, require_provider=True, use_environment=job is None,
                     ),
                 )
                 if CANCEL_EVENT.is_set():
@@ -900,66 +905,16 @@ class TestKeyRequest(BaseModel):
 
 @app.post("/api/test-key")
 def api_test_key(req: TestKeyRequest):
-    """Verifies API key validity against the specified provider using real HTTP requests."""
-    import requests  # type: ignore
-    service = req.service.lower()
-    api_key = req.api_key.strip()
-    endpoint = (req.endpoint_url or "").strip()
-
-    if not api_key and service != "custom":
-        return {"status": "error", "message": "API Key tidak boleh kosong."}
-
+    """Tests whether the selected provider can translate a short sample."""
     try:
-        if service in ("openrouter", "custom"):
-            target_url = (
-                "https://openrouter.ai/api/v1/chat/completions"
-                if service == "openrouter" else custom_chat_endpoint(endpoint)
-            )
-            model = (req.model_id or "").strip() or ("openrouter/free" if service == "openrouter" else "default")
-            res = requests.post(
-                target_url,
-                headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
-                json={"model": model, "messages": [{"role": "user", "content": "Reply with OK."}]},
-                timeout=20,
-                allow_redirects=False,
-            )
-            check_chat_status(res.status_code)
-            try:
-                content = res.json()["choices"][0]["message"]["content"]
-            except (KeyError, IndexError, ValueError, TypeError):
-                content = None
-            if not isinstance(content, str) or not content.strip():
-                raise TranslationError("Endpoint tidak mengembalikan jawaban chat yang valid.")
-            return {"status": "success", "message": "Model berhasil menjawab.", "key_label": model}
-
-        elif service == "openai":
-            res = requests.get(
-                "https://api.openai.com/v1/models",
-                headers={"Authorization": f"Bearer {api_key}"},
-                timeout=8
-            )
-            if res.status_code == 200:
-                return {"status": "success", "message": "OpenAI API Key Valid!", "key_label": "OpenAI"}
-            else:
-                return {"status": "error", "message": f"OpenAI Key Invalid (Status {res.status_code})", "status_code": res.status_code}
-
-        elif service == "gemini":
-            res = requests.get(
-                f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}",
-                timeout=8
-            )
-            if res.status_code == 200:
-                return {"status": "success", "message": "Google Gemini API Key Valid!", "key_label": "Gemini"}
-            else:
-                return {"status": "error", "message": f"Gemini Key Invalid (Status {res.status_code})", "status_code": res.status_code}
-
-        else:
-            return {"status": "success", "message": f"Provider {service} dikonfigurasi.", "key_label": service}
-
+        translator = get_translator(
+            provider=req.service, api_key=req.api_key, model=req.model_id,
+            endpoint=req.endpoint_url, require_provider=True, use_environment=False,
+        )
+        translator.translate_batch(["Hello."], source_lang="en", target_lang="id")
     except TranslationError as error:
         return {"status": "error", "message": str(error)}
-    except requests.exceptions.RequestException:
-        return {"status": "error", "message": "Gagal menghubungi provider. Periksa koneksi dan URL API."}
+    return {"status": "success", "message": "Model berhasil menerjemahkan contoh."}
 
 
 if __name__ == "__main__":

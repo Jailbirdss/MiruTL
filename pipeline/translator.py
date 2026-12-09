@@ -504,21 +504,27 @@ def request_provider_translations(provider, endpoint, count, read_text, **reques
 def get_translator(
     *, provider: str | None = None, api_key: str | None = None,
     model: str | None = None, endpoint: str | None = None, require_provider: bool = False,
+    use_environment: bool = True,
 ) -> TranslatorBase:
     if not require_provider and os.getenv("ENABLE_REAL_TRANSLATE", "0") != "1":
         print("[Translate] Mode: STUB (set ENABLE_REAL_TRANSLATE=1 untuk enable real API)")
         return StubTranslator()
 
-    configured = os.getenv("TRANSLATE_PROVIDER", "openrouter").lower().strip()
-    provider = (provider or configured).lower().strip()
-    model = (model or "").strip() or (os.getenv("TRANSLATE_MODEL", "") if provider == configured else "")
+    configured = os.getenv("TRANSLATE_PROVIDER", "openrouter").lower().strip() if use_environment else ""
+    provider = (provider or "").strip().lower() or configured
+    if not provider:
+        raise TranslationError("Pilih dan simpan layanan penerjemah di pengaturan MiruTL.")
+    model = (model or "").strip() or (os.getenv("TRANSLATE_MODEL", "").strip() if provider == configured else "")
+    api_key = (api_key or "").strip()
     if provider == "custom":
-        endpoint = (endpoint or os.getenv("CUSTOM_ENDPOINT_URL", "")).strip()
+        endpoint = (endpoint or "").strip()
+        if not endpoint and use_environment:
+            endpoint = os.getenv("CUSTOM_ENDPOINT_URL", "").strip()
+            api_key = api_key or os.getenv("CUSTOM_API_KEY", "").strip()
         if not endpoint:
             raise TranslationError("Isi URL API untuk Custom Endpoint di pengaturan MiruTL.")
         return CustomEndpointTranslator(
-            api_key=(api_key or os.getenv("CUSTOM_API_KEY", "")).strip(),
-            model=model or "default", endpoint=endpoint,
+            api_key=api_key, model=model or "default", endpoint=endpoint,
         )
 
     providers = {
@@ -530,7 +536,8 @@ def get_translator(
     }
     if provider not in providers:
         raise TranslationError("Provider terjemahan tidak dikenal.")
-    api_key = (api_key or os.getenv(f"{provider.upper()}_API_KEY", "")).strip()
+    if not api_key and use_environment:
+        api_key = os.getenv(f"{provider.upper()}_API_KEY", "").strip()
     if not api_key:
         raise TranslationError(f"Isi API key untuk {provider} di pengaturan MiruTL.")
     translator, default_model = providers[provider]
