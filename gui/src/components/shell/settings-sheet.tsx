@@ -60,6 +60,7 @@ export interface SettingsDraft {
   processingDevice: string;
   appLanguage: string;
   memoryMode?: string;
+  autoCleanup?: boolean;
   defaultFont?: string;
   textCase?: string;
   promptMode?: "v2_universal" | "v1_legacy" | "custom";
@@ -141,6 +142,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       // Backend offline
     }
   };
+
+  const [autoCleanup, setAutoCleanup] = useState(initialSettings.autoCleanup ?? true);
+  useEffect(() => {
+    if (isOpen) setAutoCleanup(reopenDraft?.autoCleanup ?? initialSettings.autoCleanup ?? true);
+  }, [isOpen, reopenDraft, initialSettings.autoCleanup]);
 
   const [isCleaningCache, setIsCleaningCache] = useState(false);
 
@@ -397,6 +403,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         processingDevice,
         appLanguage,
         memoryMode,
+        autoCleanup,
         defaultFont,
         textCase,
         confidenceThreshold,
@@ -436,6 +443,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       processingDevice,
       appLanguage,
       memoryMode,
+      autoCleanup,
       defaultFont,
       textCase,
       confidenceThreshold,
@@ -452,6 +460,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       currentDraft.processingDevice !== originalRef.current.processingDevice ||
       currentDraft.appLanguage !== originalRef.current.appLanguage ||
       currentDraft.memoryMode !== originalRef.current.memoryMode ||
+      currentDraft.autoCleanup !== (originalRef.current.autoCleanup ?? true) ||
       currentDraft.confidenceThreshold !== originalRef.current.confidenceThreshold;
 
     if (hasChanges && saveStatus !== "success") {
@@ -463,13 +472,14 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen) {
+      if (e.key === "Escape" && isOpen && !e.defaultPrevented && !document.querySelector("dialog[open]")) {
+        e.preventDefault();
         handleAttemptClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, service, apiKey, modelId, endpointUrl, customPrompt, processingDevice, appLanguage]);
+  });
 
   const hasGpu = deviceSpecs && deviceSpecs.vram_gb > 0;
 
@@ -527,6 +537,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           className="relative w-full max-w-[650px] bg-[var(--surface)] text-[var(--fg)] h-full shadow-2xl border-l border-[var(--border)] flex flex-col justify-between z-10 overflow-hidden"
           role="dialog"
           aria-modal="true"
+          data-settings-dialog
         >
           {/* Top Header */}
           <div className="flex flex-col flex-1 min-h-0">
@@ -1195,6 +1206,11 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                         </div>
                       </div>
                     </div>
+
+                    <label className="flex items-center gap-2 text-xs text-[var(--fg-muted)]">
+                      <input type="checkbox" checked={autoCleanup} onChange={(event) => setAutoCleanup(event.target.checked)} />
+                      {isEn ? "Clear temporary files after translation" : "Bersihkan file sementara setelah terjemahan"}
+                    </label>
 
                     {/* Action Buttons: Clear GPU Memory & Clear Disk Cache */}
                     <div className="grid grid-cols-2 gap-2 pt-1">

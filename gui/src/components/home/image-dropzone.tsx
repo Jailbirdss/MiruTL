@@ -1,17 +1,18 @@
 "use client";
 
-import React, { useCallback, useState, useRef } from "react";
-import { useDropzone } from "react-dropzone";
+import React, { useCallback, useEffect, useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { useDropzone, type FileRejection } from "react-dropzone";
 import JSZip from "jszip";
 import { useI18n } from "@/lib/i18n";
-import { UploadCloud, RefreshCw, Trash2, Layers, File as FileIcon, Archive, AlertCircle } from "lucide-react";
+import { UploadCloud, RefreshCw, Trash2, Layers, FileImage, Archive, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
+import type { StudioFile } from "@/lib/studio-jobs";
 
 interface ImageDropzoneProps {
-  files: File[];
-  onFilesSelect: (files: File[]) => void;
-  onFilesSet: (files: File[]) => void;
+  files: StudioFile[];
+  onFilesSelect: (files: StudioFile[]) => void;
+  onFilesSet: (files: StudioFile[]) => void;
   onFileRemove: (index: number) => void;
   onClearAll: () => void;
 }
@@ -57,26 +58,30 @@ export const ImageDropzone: React.FC<ImageDropzoneProps> = ({
   onFileRemove,
   onClearAll,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [uploadMode, setUploadMode] = useState<UploadMode>("single");
   const [isExtractingZip, setIsExtractingZip] = useState(false);
+  const extractingRef = useRef(false);
   const prevModeRef = useRef<UploadMode>("single");
+  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const isEn = lang === "en";
 
   const MODES: { key: UploadMode; label: string; icon: React.ReactNode }[] = [
-    { key: "single", label: t.home.tabSingle, icon: <FileIcon className="w-4 h-4" /> },
+    { key: "single", label: t.home.tabSingle, icon: <FileImage className="w-4 h-4" /> },
     { key: "bulk",   label: t.home.tabBulk,   icon: <Layers className="w-4 h-4" /> },
     { key: "zip",    label: t.home.tabZip,     icon: <Archive className="w-4 h-4" /> },
   ];
 
   const handleModeChange = (mode: UploadMode) => {
+    if (mode === uploadMode) return;
+    setSelectedIndices(new Set());
     prevModeRef.current = uploadMode;
     setUploadMode(mode);
-    if (mode === "single" && files.length > 1) onClearAll();
-    else if (files.length > 0) onClearAll();
+    if (files.length) onClearAll();
   };
 
   const onDrop = useCallback(
-    async (acceptedFiles: File[], rejectedFiles: any[]) => {
+    async (acceptedFiles: File[], rejectedFiles: FileRejection[]) => {
       if (!acceptedFiles || acceptedFiles.length === 0) {
         if (rejectedFiles.length > 0) {
           if (uploadMode === "zip") {
@@ -89,44 +94,72 @@ export const ImageDropzone: React.FC<ImageDropzoneProps> = ({
       }
 
       if (uploadMode === "zip") {
+        if (extractingRef.current) return;
+        extractingRef.current = true;
         setIsExtractingZip(true);
+        const selected: StudioFile[] = [];
         try {
-          const originalZipName = acceptedFiles[0]?.name;
-          const allExtracted: ExtractedFile[] = [];
           for (const zip of acceptedFiles) {
-            const extracted = await extractImagesFromZip(zip);
-            allExtracted.push(...extracted);
+            const archive = { id: crypto.randomUUID(), name: zip.name };
+            try {
+              const extracted = await extractImagesFromZip(zip);
+              if (!extracted.length) toast.error(`${zip.name} · ${t.home.extractEmpty}`);
+              for (const image of extracted) {
+                selected.push(Object.assign(new File([image.blob], image.name, { type: image.mimeType }), { archive }));
+              }
+            } catch {
+              toast.error(`${zip.name} · ${t.home.extractError}`);
+            }
           }
-          if (allExtracted.length === 0) {
-            toast.error(t.home.extractEmpty);
-          } else {
-            const asFiles: File[] = allExtracted.map((ef) => {
-              const f = new File([ef.blob], ef.name, { type: ef.mimeType, lastModified: Date.now() });
-              if (originalZipName) (f as any).zipOriginName = originalZipName;
-              return f;
-            });
-            toast.success(t.home.extractSuccess(asFiles.length));
-            onFilesSelect(asFiles);
+          if (selected.length) {
+            onFilesSelect(selected);
+            toast.success(t.home.extractSuccess(selected.length));
           }
-        } catch {
-          toast.error(t.home.extractError);
         } finally {
+          extractingRef.current = false;
           setIsExtractingZip(false);
         }
         return;
       }
 
       if (uploadMode === "single") {
-        onFilesSelect([acceptedFiles[0]]);
+        setSelectedIndices(new Set());
+        onFilesSet([acceptedFiles[0]]);
       } else {
         onFilesSelect(acceptedFiles);
       }
     },
-    [uploadMode, onFilesSelect, t]
+    [uploadMode, onFilesSelect, onFilesSet, t]
   );
 
+  useEffect(() => {
+    const pasteImage = (event: ClipboardEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('input:not([type=radio]):not([type=checkbox]), textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]') || extractingRef.current) return;
+      const extensions: Record<string, string> = {
+        "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/bmp": "bmp",
+      };
+      const images = Array.from(event.clipboardData?.files ?? [])
+        .filter((file) => extensions[file.type])
+        .map((file, index) => new File([file], `clipboard-${Date.now()}-${index + 1}.${extensions[file.type]}`, { type: file.type }));
+      if (!images.length) return;
+      event.preventDefault();
+      setSelectedIndices(new Set());
+      if (uploadMode === "single" && images.length === 1) {
+        onFilesSet(images);
+      } else {
+        prevModeRef.current = uploadMode;
+        setUploadMode("bulk");
+        onFilesSelect(images);
+      }
+    };
+    window.addEventListener("paste", pasteImage);
+    return () => window.removeEventListener("paste", pasteImage);
+  }, [onFilesSelect, onFilesSet, uploadMode]);
+
   const acceptConfig: Record<string, string[]> = uploadMode === "zip"
-    ? { "application/zip": [".zip"] }
+    ? { "application/zip": [".zip", ".cbz"], "application/vnd.comicbook+zip": [".cbz"] }
     : {
         "image/jpeg": [".jpg", ".jpeg"],
         "image/png": [".png"],
@@ -138,13 +171,8 @@ export const ImageDropzone: React.FC<ImageDropzoneProps> = ({
     onDrop,
     accept: acceptConfig,
     multiple: uploadMode !== "single",
+    disabled: isExtractingZip,
   });
-
-  const modeIndex = MODES.findIndex((m) => m.key === uploadMode);
-  const prevIndex = MODES.findIndex((m) => m.key === prevModeRef.current);
-  const slideDir = modeIndex >= prevIndex ? 1 : -1;
-
-  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
 
   const toggleSelectIndex = (idx: number) => {
     setSelectedIndices((prev) => {
@@ -169,6 +197,8 @@ export const ImageDropzone: React.FC<ImageDropzoneProps> = ({
     onFilesSet(remainingFiles);
     setSelectedIndices(new Set());
   };
+
+  const slideDir = MODES.findIndex(({ key }) => key === uploadMode) >= MODES.findIndex(({ key }) => key === prevModeRef.current) ? 1 : -1;
 
   return (
     <motion.div layout className="w-full space-y-3">
@@ -280,10 +310,15 @@ export const ImageDropzone: React.FC<ImageDropzoneProps> = ({
                             : t.home.dropzoneSubtitleZip}
                         </p>
 
+                        {uploadMode !== "zip" && (
+                          <p className="mt-1 text-xs text-[var(--fg-subtle)]">
+                            {isEn ? "Paste an image with Ctrl+V" : "Tempel gambar dengan Ctrl+V"}
+                          </p>
+                        )}
                         {/* Format badge */}
                         <div className="mt-3 flex items-center space-x-1.5 px-3 py-1.5 rounded-full bg-[var(--surface-muted)] border border-[var(--border)]">
                           <span className="text-[11px] font-semibold text-[var(--fg-muted)]">
-                            {uploadMode === "zip" ? "ZIP only" : "JPG · PNG · WebP · BMP"}
+                            {uploadMode === "zip" ? "ZIP / CBZ" : "JPG · PNG · WebP · BMP"}
                           </span>
                         </div>
                       </>
@@ -356,7 +391,7 @@ export const ImageDropzone: React.FC<ImageDropzoneProps> = ({
                       )}
                       <button
                         type="button"
-                        onClick={onClearAll}
+                        onClick={() => { setSelectedIndices(new Set()); onClearAll(); }}
                         className="h-8 px-3 rounded-[6px] hover:bg-[var(--error-bg)] text-[var(--error)] text-[12px] font-medium transition-colors whitespace-nowrap flex-shrink-0"
                       >
                         {t.home.btnRemoveAll}
@@ -364,11 +399,11 @@ export const ImageDropzone: React.FC<ImageDropzoneProps> = ({
                     </div>
                   </div>
 
-                  <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+                  <div className="max-h-60 overflow-y-auto [scrollbar-width:none] space-y-2 pr-1">
                     <AnimatePresence initial={false}>
                       {files.map((file, idx) => {
                         const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-                        const previewUrl = file instanceof Blob ? URL.createObjectURL(file) : "";
+                        const showArchive = file.archive && file.archive.id !== files[idx - 1]?.archive?.id;
                         const isSelected = selectedIndices.has(idx);
 
                         return (
@@ -378,7 +413,13 @@ export const ImageDropzone: React.FC<ImageDropzoneProps> = ({
                             animate={{ opacity: 1, x: 0, height: "auto" }}
                             exit={{ opacity: 0, x: 12, height: 0 }}
                             transition={{ duration: 0.15 }}
-                            onClick={() => toggleSelectIndex(idx)}
+                          >
+                            {showArchive && (
+                              <p className="truncate border-t border-[var(--border)] py-2 text-xs font-semibold text-[var(--fg-muted)]">
+                                {file.archive?.name}
+                              </p>
+                            )}
+                            <div onClick={() => toggleSelectIndex(idx)}
                             className={`flex items-center justify-between p-2.5 rounded-[10px] border cursor-pointer transition-all ${
                               isSelected
                                 ? "bg-[var(--accent-50)] dark:bg-[var(--accent-100)]/15 border-[var(--accent-600)] shadow-xs"
@@ -389,21 +430,15 @@ export const ImageDropzone: React.FC<ImageDropzoneProps> = ({
                               <input
                                 type="checkbox"
                                 checked={isSelected}
-                                onChange={(e) => {
-                                  e.stopPropagation();
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={() => {
                                   toggleSelectIndex(idx);
                                 }}
                                 className="w-4 h-4 rounded border-[var(--border)] text-[var(--accent-600)] flex-shrink-0 cursor-pointer"
                               />
 
                               <div className="w-12 h-12 rounded-[8px] bg-[var(--surface)] border border-[var(--border)] overflow-hidden flex-shrink-0">
-                                {previewUrl ? (
-                                  <img src={previewUrl} alt="preview" className="w-full h-full object-cover" />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center">
-                                    <FileIcon className="w-5 h-5 text-[var(--fg-subtle)]" />
-                                  </div>
-                                )}
+                                <QueueThumbnail file={file} />
                               </div>
                               <div className="min-w-0">
                                 <p className="text-[13px] font-bold text-[var(--fg)] truncate max-w-[320px]">
@@ -417,12 +452,14 @@ export const ImageDropzone: React.FC<ImageDropzoneProps> = ({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                setSelectedIndices(new Set());
                                 onFileRemove(idx);
                               }}
                               className="p-1.5 rounded-[6px] hover:bg-[var(--error-bg)] text-[var(--fg-subtle)] hover:text-[var(--error)] transition-colors flex-shrink-0"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
+                            </div>
                           </motion.div>
                         );
                       })}
@@ -437,3 +474,13 @@ export const ImageDropzone: React.FC<ImageDropzoneProps> = ({
     </motion.div>
   );
 };
+
+function QueueThumbnail({ file }: {file: File}) {
+  const thumbnail = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const preview = URL.createObjectURL(file);
+    if (thumbnail.current) thumbnail.current.src = preview;
+    return () => URL.revokeObjectURL(preview);
+  }, [file]);
+  return <img ref={thumbnail} alt="" className="w-full h-full object-cover" />;
+}

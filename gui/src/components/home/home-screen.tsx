@@ -1,16 +1,20 @@
 "use client";
 
-import React from "react";
+import React, { useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n";
 import { ImageDropzone } from "./image-dropzone";
 import { LanguagePair } from "./language-pair";
 import { AdvancedOptions } from "./advanced-options";
 import { ArrowRight, FolderOpen } from "lucide-react";
+import type { BatchResultItem } from "@/components/result/result-screen";
+import type { StudioFile } from "@/lib/studio-jobs";
+import { ReleasePanel } from "./release-panel";
+import { TranslationHistory } from "./translation-history";
 
 interface HomeScreenProps {
-  files: File[];
-  onFilesSelect: (files: File[]) => void;
-  onFilesSet: (files: File[]) => void;
+  files: StudioFile[];
+  onFilesSelect: (files: StudioFile[]) => void;
+  onFilesSet: (files: StudioFile[]) => void;
   onFileRemove: (index: number) => void;
   onClearAllFiles: () => void;
   srcLang: string;
@@ -20,7 +24,9 @@ interface HomeScreenProps {
   fontStyle: string;
   onChangeFontStyle: (style: string) => void;
   onSubmit: () => void;
-  onRestoreProject?: (batchResults: any[]) => void;
+  onOpenJob: (id: string, resume: boolean) => Promise<void>;
+  isPreparing: boolean;
+  onRestoreProject?: (batchResults: BatchResultItem[]) => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
@@ -36,14 +42,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   fontStyle,
   onChangeFontStyle,
   onSubmit,
+  onOpenJob,
+  isPreparing,
   onRestoreProject,
 }) => {
-  const { t } = useI18n();
-  const isSubmitDisabled = files.length === 0;
+  const { t, lang } = useI18n();
+  const [updating, setUpdating] = useState(false);
+  const projectInput = useRef<HTMLInputElement>(null);
+  const isEn = lang === "en";
+
+  const restoreProject = async (file?: File) => {
+    if (!file || !onRestoreProject) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (Array.isArray(data.batchResults)) onRestoreProject(data.batchResults);
+    } catch {
+      // Leave the current queue intact if the selected file is not a project.
+    }
+  };
+
+  const isSubmitDisabled = files.length === 0 || isPreparing || updating;
 
   return (
-    <div className="w-full min-h-[calc(100dvh-var(--app-header-height))] flex items-center justify-center p-6 bg-[var(--background)] transition-colors">
-      <div className="w-full max-w-[720px] py-8 flex flex-col items-center">
+    <div data-studio-home className="studio-home min-h-[calc(100dvh-var(--app-header-height))] bg-[var(--background)] transition-colors">
+      <main className="studio-workspace w-full min-w-0 max-w-[720px] justify-self-center py-8 flex flex-col items-center">
         {/* Title & Subtitle */}
         <div className="text-center mb-8">
           <h1 className="text-[30px] font-bold text-[var(--fg)] tracking-[-0.02em] mb-2">
@@ -55,7 +77,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
 
         {/* Form Container */}
-        <div className="w-full space-y-6">
+        <fieldset disabled={updating || isPreparing} className="w-full min-w-0 space-y-6">
           {/* Dropzone (Supports Bulk Upload) */}
           <ImageDropzone
             files={files}
@@ -92,42 +114,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               }`}
             >
               <span>
-                {files.length > 1 ? t.home.btnPrimarySubmitBulk : t.home.btnPrimarySubmit}
+                {isPreparing
+                  ? (isEn ? "Saving pages..." : "Menyimpan halaman...")
+                  : (files.length > 1 ? t.home.btnPrimarySubmitBulk : t.home.btnPrimarySubmit)}
               </span>
               {!isSubmitDisabled && <ArrowRight className="w-4 h-4" />}
             </button>
 
             {onRestoreProject && (
-              <button
-                type="button"
-                onClick={() => {
-                  const input = document.createElement("input");
-                  input.type = "file";
-                  input.accept = ".mirutl,.json";
-                  input.onchange = (e: any) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      const reader = new FileReader();
-                      reader.onload = (evt) => {
-                        try {
-                          const data = JSON.parse(evt.target?.result as string);
-                          if (data.batchResults && Array.isArray(data.batchResults)) {
-                            onRestoreProject(data.batchResults);
-                          }
-                        } catch {
-                          // Ignore invalid json
-                        }
-                      };
-                      reader.readAsText(file);
-                    }
-                  };
-                  input.click();
-                }}
-                className="mt-3.5 inline-flex items-center space-x-1.5 text-[12px] font-semibold text-[var(--fg-muted)] hover:text-[var(--accent-600)] transition-colors py-1.5 px-3.5 rounded-[8px] border border-[var(--border)] hover:border-[var(--accent-600)]/40 bg-[var(--surface)] hover:bg-[var(--surface-muted)] shadow-2xs cursor-pointer"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-[var(--accent-600)]" />
-                <span>{t.result.btnLoadProject}</span>
-              </button>
+              <>
+                <input ref={projectInput} type="file" accept=".mirutl,.json" hidden onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  void restoreProject(file);
+                }} />
+                <button type="button" onClick={() => projectInput.current?.click()}
+                  className="mt-3.5 inline-flex items-center space-x-1.5 text-[12px] font-semibold text-[var(--fg-muted)] hover:text-[var(--accent-600)] transition-colors py-1.5 px-3.5 rounded-[8px] border border-[var(--border)] hover:border-[var(--accent-600)]/40 bg-[var(--surface)] hover:bg-[var(--surface-muted)] shadow-2xs cursor-pointer">
+                  <FolderOpen className="w-3.5 h-3.5 text-[var(--accent-600)]" />
+                  <span>{t.result.btnLoadProject}</span>
+                </button>
+              </>
             )}
 
             {isSubmitDisabled && !onRestoreProject && (
@@ -136,8 +142,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </p>
             )}
           </div>
-        </div>
-      </div>
+        </fieldset>
+      </main>
+      <aside className="studio-release min-w-0">
+        <ReleasePanel canInstall={files.length === 0 && !isPreparing} onInstalling={setUpdating} />
+      </aside>
+      <aside className="studio-history min-w-0">
+        <fieldset disabled={updating || isPreparing} className="min-w-0">
+          <TranslationHistory onOpenJob={onOpenJob} />
+        </fieldset>
+      </aside>
     </div>
   );
 };

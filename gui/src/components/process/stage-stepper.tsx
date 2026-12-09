@@ -9,12 +9,16 @@ interface StageStepperProps {
   currentStageIndex: number; // 0..4
   subProgressText?: string;
   isFailed?: boolean;
+  paused?: boolean;
+  completedStages: number;
 }
 
 export const StageStepper: React.FC<StageStepperProps> = ({
   currentStageIndex,
   subProgressText,
   isFailed = false,
+  paused = false,
+  completedStages,
 }) => {
   const { t, lang } = useI18n();
 
@@ -47,10 +51,10 @@ export const StageStepper: React.FC<StageStepperProps> = ({
       {STAGE_ORDER.map((stageKey, idx) => {
         const IconComp = getStageIcon(stageKey);
         const stageLabel = getStageName(stageKey);
-        const isDone = idx < currentStageIndex;
-        const isActive = idx === currentStageIndex && !isFailed;
-        const isPending = idx > currentStageIndex;
-        const isCurrentFailed = idx === currentStageIndex && isFailed;
+        const isDone = idx < completedStages;
+        const isActive = idx === currentStageIndex && !isFailed && !isDone;
+        const isPending = idx > currentStageIndex && !isDone;
+        const isCurrentFailed = idx === currentStageIndex && isFailed && !isDone;
 
         return (
           <div key={stageKey} className="relative flex items-center z-10">
@@ -88,7 +92,7 @@ export const StageStepper: React.FC<StageStepperProps> = ({
                   {isDone ? (
                     <Check className="w-5 h-5 text-[var(--success)] stroke-[2.5]" />
                   ) : isActive ? (
-                    <Loader2 className="w-5 h-5 text-white animate-spin" />
+                    <Loader2 className={`w-5 h-5 text-white ${paused ? "" : "animate-spin"}`} />
                   ) : isCurrentFailed ? (
                     <AlertTriangle className="w-5 h-5 text-white" />
                   ) : (
@@ -121,7 +125,7 @@ export const StageStepper: React.FC<StageStepperProps> = ({
                 )}
 
                 {isActive && (
-                  <span className="px-4 py-1.5 rounded-full bg-[var(--accent-600)] text-white text-[12px] font-semibold shadow-xs animate-pulse">
+                  <span className="inline-block max-w-64 break-words px-4 py-1.5 rounded-full bg-[var(--accent-600)] text-white text-[12px] font-semibold shadow-xs">
                     {subProgressText || (isEn ? "Reading comic text..." : "Membaca tulisan komik...")}
                   </span>
                 )}

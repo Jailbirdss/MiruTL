@@ -48,6 +48,7 @@ def run_pipeline(
     app_lang: str = "id",
     original_filename: str = None,
     cancel_event = None,
+    translator_factory = get_translator,
 ) -> dict:
     """
     Executes the full 5-step translation pipeline and returns a structured dictionary of results.
@@ -152,6 +153,7 @@ def run_pipeline(
         out_result = target_out_dir / f"{input_path.stem}_result.jpg"
         image.save(out_result, quality=95)
         return {
+            "outcome": "no_text",
             "output_result_image": str(out_result),
             "output_debug_detection": str(out_detection),
             "output_debug_inpainted": None,
@@ -162,15 +164,8 @@ def run_pipeline(
     notify(1, "in_progress", f"Reading comic text ({src_lang.upper()})..." if is_en else f"Membaca tulisan komik ({src_lang.upper()})...")
     print("--- Step 2: OCR ---")
     t2 = time.time()
-    def on_early_detected(dt_lang: str):
-        if dt_lang.lower() == tgt_lang.lower() and progress_callback:
-            try:
-                progress_callback(1, "same_lang_pause", dt_lang)
-            except Exception:
-                pass
-
     ocr_processor = OCRProcessor(lang=src_lang)
-    ocr_results = ocr_processor.process(image, detections, on_detected_callback=on_early_detected)
+    ocr_results = ocr_processor.process(image, detections)
 
     out_ocr = target_out_dir / f"{input_path.stem}_ocr.json"
     save_ocr_results(ocr_results, out_ocr)
@@ -189,7 +184,7 @@ def run_pipeline(
 
     # --- Pause Checkpoint: If Same Language is Detected, Wait for User Confirmation ---
     is_same_lang = (detected_src == tgt_lang.lower())
-    if is_same_lang and progress_callback:
+    if is_same_lang and ocr_results and progress_callback:
         try:
             # Send pause notification to SSE stream so server blocks worker thread until user decides
             progress_callback(1, "same_lang_pause", detected_src)
@@ -204,6 +199,7 @@ def run_pipeline(
         out_result = target_out_dir / f"{input_path.stem}_result.jpg"
         image.save(out_result, quality=95)
         return {
+            "outcome": "no_text",
             "output_result_image": str(out_result),
             "output_debug_detection": str(out_detection),
             "output_debug_inpainted": None,
@@ -231,7 +227,7 @@ def run_pipeline(
         notify(2, "in_progress", f"Translating text to {tgt_lang.upper()}..." if is_en else f"Menerjemahkan teks ke {tgt_lang.upper()}...")
         print("--- Step 3: Translate ---")
         t3 = time.time()
-        translator = get_translator()
+        translator = translator_factory()
         translation_results = run_translation(
             ocr_results,
             target_lang=tgt_lang,
@@ -281,6 +277,7 @@ def run_pipeline(
 
     out_result = target_out_dir / f"{input_path.stem}_result.jpg"
     result_image.save(out_result, quality=95)
+    check_cancel()
     dt5 = time.time() - t5
     print(f"[Step 5] Selesai dalam {dt5:.1f}s\n")
     notify(4, "completed", f"Typesetting & rendering complete ({dt5:.2f}s)" if is_en else f"Penataan & pemasangan teks selesai ({dt5:.2f}s)")
@@ -316,6 +313,7 @@ def run_pipeline(
         pass
 
     return {
+        "outcome": "typeset" if is_same_lang else "translated",
         "output_result_image": str(out_result),
         "output_debug_detection": str(out_detection),
         "output_debug_inpainted": str(out_inpainted) if out_inpainted else None,

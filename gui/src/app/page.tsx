@@ -14,8 +14,11 @@ import { COPY, FRIENDLY_LOG_MESSAGES } from "@/lib/copy";
 import { useI18n } from "@/lib/i18n";
 import { motion, AnimatePresence } from "framer-motion";
 import { loadApiSettings, saveApiSettings } from "@/lib/api-settings";
+import {
+  BACKEND_URL, createJob, loadJob, readTranslation, sourceUrl, studioRequest, toBatchResult,
+  type StudioFile, type StudioJob,
+} from "@/lib/studio-jobs";
 
-const BACKEND_URL = "http://127.0.0.1:8000";
 const ACTIVE_DRAFT = "mirutl_active_studio_draft";
 
 function originalFromLegacyDraft(resultUrl: string): string | undefined {
@@ -35,7 +38,12 @@ export default function Page() {
   const [deviceSpecs, setDeviceSpecs] = useState<DeviceSpecs | null>(null);
 
   // Bulk File Upload Queue State
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<StudioFile[]>([]);
+  const [job, setJob] = useState<StudioJob | null>(null);
+  const [isPreparing, setIsPreparing] = useState(false);
+  const preparationLock = useRef(false);
+  const runningTask = useRef<Promise<void> | null>(null);
+  const cancelRequested = useRef(false);
   const [currentFileIndex, setCurrentFileIndex] = useState(0);
 
   // Translation Config State
@@ -56,6 +64,10 @@ export default function Page() {
 
   // Process Execution State
   const [currentStageIndex, setCurrentStageIndex] = useState(0); // 0..4
+  const [completedStages, setCompletedStages] = useState(0);
+  const [detectedLanguage, setDetectedLanguage] = useState<string | null>(null);
+  const [connectionState, setConnectionState] = useState<"connected" | "checking" | "working" | "offline">("connected");
+  const [isCancelling, setIsCancelling] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [subProgressText, setSubProgressText] = useState("");
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -99,6 +111,7 @@ export default function Page() {
       promptMode: (savedPromptMode as any) || "v2_universal",
       processingDevice: savedDevice || "auto",
       appLanguage: savedAppLang || "id",
+      autoCleanup: localStorage.getItem("mirutl_auto_cleanup") !== "false",
       memoryMode: (savedMemoryMode as any) || "warm",
       defaultFont: savedDefaultFont || "auto",
       textCase: (savedTextCase as any) || "uppercase",
@@ -110,6 +123,7 @@ export default function Page() {
   const handleSaveSettings = (newSettings: SettingsDraft) => {
     setSettingsDraft(newSettings);
     saveApiSettings(localStorage, newSettings);
+    localStorage.setItem("mirutl_auto_cleanup", String(newSettings.autoCleanup ?? true));
     localStorage.setItem("manga_translator_custom_prompt", newSettings.customPrompt);
     localStorage.setItem("manga_translator_prompt_mode", newSettings.promptMode || "v2_universal");
     localStorage.setItem("manga_translator_device", newSettings.processingDevice);
@@ -244,256 +258,189 @@ export default function Page() {
 
   const [showSameLangModal, setShowSameLangModal] = useState(false);
 
-  // Start Batch Translation Process
-  const handleStartTranslate = async (overrideConfirmSameLang: boolean = false) => {
-    if (files.length === 0) return;
+  const isEn = lang === "en";
+
+  useEffect(() => {
+    if (connectionState !== "working" || currentScreen !== "process") return;
+    const controller = new AbortController();
+    const statusTimer = setInterval(async () => {
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(2500)]);
+        const response = await studioRequest("/api/translation-status", { signal });
+        const status = await response.json();
+        if (!controller.signal.aborted && !status.running) {
+          setConnectionState("connected");
+          setErrorMessage(isEn
+            ? "The backend is idle. Retry to reload the saved progress."
+            : "Backend sudah berhenti memproses. Coba lagi untuk memuat progres tersimpan.");
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setConnectionState("offline");
+          setErrorMessage(isEn ? "The translation backend is unreachable." : "Backend terjemahan tidak dapat dihubungi.");
+        }
+      }
+    }, 3000);
+    return () => {
+      controller.abort();
+      clearInterval(statusTimer);
+    };
+  }, [connectionState, currentScreen, isEn]);
+
+  const handleStartTranslate = async (target = tgtLang, selectedFiles = files) => {
+    if (preparationLock.current || runningTask.current || !selectedFiles.length) return;
     draftRecovery.current?.abort();
-
-    // Check if source language equals target language (e.g. ko -> ko, jp -> jp)
-    if (!overrideConfirmSameLang && srcLang.toLowerCase() === tgtLang.toLowerCase() && srcLang !== "auto") {
-      setShowSameLangModal(true);
-      return;
+    preparationLock.current = true;
+    setIsPreparing(true);
+    try {
+      const font = fontStyle !== "auto" ? fontStyle : settingsDraft.defaultFont || "auto";
+      const newJob = await createJob(selectedFiles, srcLang, target, font);
+      setTgtLang(target);
+      setLogs([]);
+      setElapsedSeconds(0);
+      setBatchResults([]);
+      await runJob(newJob);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : (isEn ? "Could not save the job." : "Pekerjaan gagal disimpan."));
+    } finally {
+      preparationLock.current = false;
+      setIsPreparing(false);
     }
+  };
 
-    setShowSameLangModal(false);
+  const runJob = async (initialJob: StudioJob, refresh = false) => {
+    if (runningTask.current) return;
+    cancelRequested.current = false;
+    setJob(initialJob);
     setCurrentScreen("process");
     setIsFailed(false);
     setErrorMessage("");
-    setCurrentFileIndex(0);
-    setBatchResults([]);
-    setCurrentStageIndex(0);
-    setSubProgressText(t.process.stage1);
-    setElapsedSeconds(0);
+    setConnectionState("connected");
+    setShowSameLangModal(false);
 
-    setLogs([
-      {
-        id: "1",
-        timestamp: new Date().toLocaleTimeString(),
-        message: t.process.logStartBatch(files.length),
-        level: "info",
-      },
-    ]);
-
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = setInterval(() => {
-      setElapsedSeconds((prev) => prev + 1);
-    }, 1000);
-
-    await processBatchQueue();
-  };
-
-  const processBatchQueue = async (overrideTgtLang?: string) => {
-    const resultsAcc: BatchResultItem[] = [];
-
-    for (let i = 0; i < files.length; i++) {
-      setCurrentFileIndex(i);
-      const file = files[i];
-
-      addLog(t.process.logProcessingPage(i + 1, file.name));
-
+    const run = async () => {
       try {
-        const resultItem = await processSingleImage(file, i, overrideTgtLang);
-        resultsAcc.push(resultItem);
-        setBatchResults([...resultsAcc]);
-      } catch (err: any) {
-        if (err?.type === "cancelled") {
-          // User-initiated cancel confirmed by backend — go back to home silently
-          if (timerRef.current) clearInterval(timerRef.current);
-          setCurrentScreen("home");
-          toast.info(settingsDraft.appLanguage === "en" ? "Translation process cancelled." : "Proses terjemahan berhasil dibatalkan.");
-          return;
-        }
-
+        let activeJob = refresh ? await loadJob(initialJob.id) : initialJob;
+        setJob(activeJob);
+        setBatchResults(activeJob.pages.flatMap(toBatchResult));
         if (timerRef.current) clearInterval(timerRef.current);
-        setIsFailed(true);
-        let type: ErrorType = err.type || "generic";
-        let msg = err.message || (settingsDraft.appLanguage === "en" ? "An issue occurred while processing the image." : "Terjadi kendala saat memproses gambar.");
+        timerRef.current = setInterval(() => setElapsedSeconds((prev) => prev + 1), 1000);
 
-        if (err?.message?.includes("Failed to fetch") || err?.name === "TypeError") {
-          type = "backendDown";
-          msg = settingsDraft.appLanguage === "en"
-            ? "Python backend server is offline or unreachable at http://127.0.0.1:8000. Please run 'python run_gui.py' in terminal."
-            : "Server Python backend belum aktif di http://127.0.0.1:8000. Silakan jalankan 'python run_gui.py' di terminal.";
+        for (const [index, page] of activeJob.pages.entries()) {
+          if (cancelRequested.current) return;
+          if (page.result) continue;
+          setCurrentFileIndex(index);
+          setCurrentStageIndex(0);
+          setCompletedStages(0);
+          setDetectedLanguage(null);
+          setSubProgressText(t.process.stage1);
+          addLog(t.process.logProcessingPage(index + 1, page.name));
+
+          const result = await translatePage(activeJob, index);
+          if (!result || cancelRequested.current) return;
+          activeJob = {
+            ...activeJob,
+            pages: activeJob.pages.map((item, pageIndex) => pageIndex === index ? { ...item, result } : item),
+          };
+          setJob(activeJob);
+          setBatchResults(activeJob.pages.flatMap(toBatchResult));
+          const outcomeMessage = result.outcome === "no_text"
+            ? (isEn ? "No text found on this page." : "Tidak ada teks pada halaman ini.")
+            : result.outcome === "typeset"
+              ? (isEn ? "Same-language typesetting complete." : "Penataan teks dengan bahasa yang sama selesai.")
+              : t.process.logPageSuccess(index + 1, result.bubbles.length);
+          addLog(outcomeMessage, result.outcome === "no_text" ? "info" : "success");
         }
 
-        setErrorType(type);
-        setErrorMessage(msg);
-        return;
-      }
-    }
-
-    if (timerRef.current) clearInterval(timerRef.current);
-    addLog(t.process.logComplete, "success");
-    setCurrentBatchIndex(0);
-    setCurrentScreen("result");
-  };
-
-  const processSingleImage = async (file: File, pageIdx: number, overrideTgtLang?: string): Promise<BatchResultItem> => {
-    const targetToUse = overrideTgtLang || tgtLang;
-
-    setCurrentStageIndex(0);
-    setSubProgressText(t.process.stage1);
-    addLog(t.process.logDetecting);
-
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("original_filename", file.name);
-    formData.append("lang", srcLang);
-    formData.append("target", targetToUse);
-    formData.append("app_lang", lang);
-
-    // Font selection: home screen dropdown override, or defaultFont from settings
-    const fontToUse = fontStyle !== "auto" ? fontStyle : (settingsDraft.defaultFont && settingsDraft.defaultFont !== "auto" ? settingsDraft.defaultFont : null);
-    if (fontToUse) formData.append("font", fontToUse);
-
-    // Provider routing params
-    formData.append("service", settingsDraft.service || "openrouter");
-    if (settingsDraft.apiKey) formData.append("api_key", settingsDraft.apiKey);
-    if (settingsDraft.modelId) formData.append("model_id", settingsDraft.modelId);
-    if (settingsDraft.endpointUrl) formData.append("endpoint_url", settingsDraft.endpointUrl);
-    formData.append("prompt_mode", settingsDraft.promptMode || "v2_universal");
-    if (settingsDraft.customPrompt) formData.append("custom_prompt", settingsDraft.customPrompt);
-
-    // Additional params
-    if (settingsDraft.glossary && Object.keys(settingsDraft.glossary).length > 0) {
-      formData.append("glossary", JSON.stringify(settingsDraft.glossary));
-    }
-    if (settingsDraft.confidenceThreshold) {
-      formData.append("confidence", settingsDraft.confidenceThreshold.toString());
-    }
-    if (settingsDraft.processingDevice) {
-      formData.append("processing_device", settingsDraft.processingDevice);
-    }
-    if (settingsDraft.memoryMode) {
-      formData.append("memory_mode", settingsDraft.memoryMode);
-    }
-    if (settingsDraft.textCase) {
-      formData.append("text_case", settingsDraft.textCase);
-    }
-
-    try {
-      const response = await fetch(`${BACKEND_URL}/api/translate-stream`, {
-        method: "POST",
-        body: formData,
-      });
-
-      if (!response.ok || !response.body) {
-        const errData = await response.json().catch(() => ({ detail: "Gagal memproses gambar." }));
-        let type: ErrorType = "generic";
-        if (response.status === 401 || response.status === 403) type = "apiKeyError";
-        throw { type, message: errData.detail || "Terjadi kesalahan pada server." };
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let buffer = "";
-      let finalResultData: any = null;
-      let streamError: string | null = null;
-      let isCancelled = false;
-      let cancelMsg = "";
-
-      const stageLabels = [
-        t.process.stage1,
-        t.process.stage2,
-        t.process.stage3,
-        t.process.stage4,
-        t.process.stage5,
-      ];
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n\n");
-        buffer = lines.pop() || "";
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (trimmed.startsWith("data: ")) {
-            let evt: any = null;
-            try {
-              evt = JSON.parse(trimmed.replace(/^data:\s*/, ""));
-            } catch {
-              // Ignore invalid JSON chunk
-              continue;
-            }
-
-            if (evt) {
-              if (evt.type === "detected_lang" && evt.detected_lang) {
-                const detected = evt.detected_lang.toLowerCase();
-                setSrcLang(detected);
-              } else if (evt.type === "same_lang_pause" && evt.detected_lang) {
-                const detected = evt.detected_lang.toLowerCase();
-                setSrcLang(detected);
-                setShowSameLangModal(true);
-              } else if (evt.type === "progress") {
-                if (evt.stage !== undefined && evt.stage >= 0 && evt.stage <= 4) {
-                  setCurrentStageIndex(evt.stage);
-                  if (stageLabels[evt.stage]) {
-                    setSubProgressText(stageLabels[evt.stage]);
-                  }
-                }
-                if (evt.message) {
-                  addLog(evt.message, evt.status === "completed" ? "success" : "info");
-                }
-              } else if (evt.type === "result") {
-                finalResultData = evt.result;
-              } else if (evt.type === "cancelled") {
-                isCancelled = true;
-                cancelMsg = evt.message || "Proses dibatalkan.";
-              } else if (evt.type === "error") {
-                streamError = evt.error;
-              }
-            }
+        addLog(t.process.logComplete, "success");
+        setCurrentBatchIndex(0);
+        setCurrentScreen("result");
+      } catch (error) {
+        if (cancelRequested.current) return;
+        setShowSameLangModal(false);
+        setIsFailed(true);
+        const message = error instanceof Error ? error.message : String(error);
+        setErrorType(error instanceof TypeError ? "backendDown" : message.startsWith("API_KEY:") ? "apiKeyError" : "generic");
+        setErrorMessage(message.replace(/^API_KEY:/, ""));
+        addLog(message.replace(/^API_KEY:/, ""), "error");
+        if (error instanceof TypeError) {
+          setConnectionState("checking");
+          try {
+            const response = await studioRequest("/api/translation-status", { signal: AbortSignal.timeout(2500) });
+            const status = await response.json();
+            setConnectionState(status.running ? "working" : "connected");
+            setErrorMessage(status.running
+              ? (isEn ? "Connection interrupted. The backend is still processing the page." : "Koneksi terputus. Backend masih memproses halaman.")
+              : (isEn ? "Connection interrupted. Retry to reload the saved progress." : "Koneksi terputus. Coba lagi untuk memuat progres tersimpan."));
+          } catch {
+            setConnectionState("offline");
+            setErrorMessage(isEn ? "The translation backend is unreachable." : "Backend terjemahan tidak dapat dihubungi.");
           }
         }
-
-        if (isCancelled) {
-          throw { type: "cancelled", message: cancelMsg };
-        }
+      } finally {
+        if (timerRef.current) clearInterval(timerRef.current);
       }
+    };
 
-      if (streamError) {
-        throw { type: "generic", message: streamError };
-      }
-
-      if (!finalResultData) {
-        throw { type: "generic", message: "Gagal menerima hasil dari server." };
-      }
-
-      addLog(t.process.logPageSuccess(pageIdx + 1, finalResultData.bubble_count || 0), "success");
-
-      return {
-        pageIndex: pageIdx,
-        fileName: file.name,
-        zipOriginName: (file as any).zipOriginName || undefined,
-        originalUrl: finalResultData.original_image_url
-          ? `${BACKEND_URL}${finalResultData.original_image_url}`
-          : originalFromLegacyDraft(finalResultData.result_image_url) || URL.createObjectURL(file),
-        resultUrl: `${BACKEND_URL}${finalResultData.result_image_url}?t=${Date.now()}`,
-        bubbles: (finalResultData.bubbles || []).map((b: any, idx: number) => ({
-          id: b.id !== undefined ? b.id : idx,
-          bbox: b.bbox || [0, 0, 0, 0],
-          text_ocr: b.text_ocr || "",
-          text_translated: b.text_translated || "",
-          label: b.label || "text_bubble",
-          fontSize: b.font_size || undefined,
-          fontFamily: b.font_family || undefined,
-          isBold: b.is_bold || false,
-          isItalic: b.is_italic || false,
-          textColor: b.text_color || undefined,
-          strokeColor: b.stroke_color || undefined,
-          rotation: b.rotation || 0,
-        })),
-      };
-    } catch (err: any) {
-      if (err?.type === "cancelled") {
-        // Pipeline cancelled cleanly by user — re-throw with cancelled type so processBatchQueue handles it
-        throw err;
-      }
-      throw err;
+    const task = run();
+    runningTask.current = task;
+    try {
+      await task;
+    } finally {
+      runningTask.current = null;
     }
+  };
+
+  const translatePage = async (activeJob: StudioJob, index: number) => {
+    const body = new FormData();
+    const fields = {
+      job_id: activeJob.id,
+      page_index: String(index),
+      app_lang: lang,
+      font: activeJob.font === "auto" ? "" : activeJob.font,
+      service: settingsDraft.service,
+      api_key: settingsDraft.apiKey,
+      model_id: settingsDraft.modelId,
+      endpoint_url: settingsDraft.endpointUrl,
+      prompt_mode: settingsDraft.promptMode,
+      custom_prompt: settingsDraft.customPrompt,
+      glossary: settingsDraft.glossary && JSON.stringify(settingsDraft.glossary),
+      confidence: settingsDraft.confidenceThreshold?.toString(),
+      memory_mode: settingsDraft.memoryMode,
+      text_case: settingsDraft.textCase,
+      auto_cleanup: String(settingsDraft.autoCleanup ?? true),
+    };
+    for (const [key, value] of Object.entries(fields)) {
+      if (value) body.append(key, value);
+    }
+
+    const terminal = await readTranslation(body, (event) => {
+      if (event.type === "detected_lang" || event.type === "same_lang_pause") {
+        setDetectedLanguage(event.detected_lang);
+        if (event.type === "same_lang_pause" && !cancelRequested.current) setShowSameLangModal(true);
+      } else if (event.type === "progress") {
+        setCurrentStageIndex(event.stage);
+        setSubProgressText(event.message);
+        if (event.status === "completed") {
+          setCompletedStages((previous) => Math.max(previous, event.stage + 1));
+        }
+        addLog(event.message, event.status === "completed" ? "success" : "info");
+      } else if (event.type === "error" && event.stage !== undefined) {
+        setCurrentStageIndex(event.stage);
+      }
+    });
+    if (terminal.type === "error") {
+      throw new Error((terminal.kind === "apiKeyError" ? "API_KEY:" : "") + terminal.error);
+    }
+    if (terminal.type === "cancelled") {
+      setShowSameLangModal(false);
+      if (!cancelRequested.current) {
+        setCurrentScreen("home");
+        toast.info(terminal.message);
+      }
+      return null;
+    }
+    return terminal.result;
   };
 
   // Live Text Re-render Editing
@@ -799,44 +746,110 @@ export default function Page() {
     }
   };
 
-  // Handle Backend Cancellation
-  const handleCancelProcess = async () => {
-    if (timerRef.current) clearInterval(timerRef.current);
+  const stopJob = async () => {
+    const task = runningTask.current;
+    if (!task || cancelRequested.current) return;
+    cancelRequested.current = true;
+    setIsCancelling(true);
+    setShowSameLangModal(false);
     try {
-      await fetch(`${BACKEND_URL}/api/cancel`, { method: "POST" });
-    } catch {
-      // Server down
+      await studioRequest("/api/cancel", { method: "POST", signal: AbortSignal.timeout(3000) });
+      await task;
+    } catch (error) {
+      cancelRequested.current = false;
+      throw error;
+    } finally {
+      setIsCancelling(false);
     }
-    clearActiveDraft();
-    setCurrentScreen("home");
-    setIsFailed(false);
-    toast.info(settingsDraft.appLanguage === "en" ? "Translation process cancelled." : "Proses terjemahan berhasil dibatalkan.");
   };
 
-  const handleReTranslateLanguage = (newTargetLang: string) => {
-    if (!files || files.length === 0) {
-      toast.error(settingsDraft.appLanguage === "en" ? "Original files not available for re-translation." : "Berkas asli tidak ditemukan untuk diterjemahkan ulang.");
-      return;
+  const handleCancelProcess = async (deleteJob = false) => {
+    if (isCancelling) return;
+    try {
+      await stopJob();
+      if (deleteJob && job) {
+        await studioRequest(`/api/jobs/${job.id}`, { method: "DELETE" });
+        setJob(null);
+        setFiles([]);
+      }
+      setCurrentScreen("home");
+      setIsFailed(false);
+    } catch {
+      toast.error(isEn ? "Could not stop the translation. Check the backend connection." : "Terjemahan gagal dihentikan. Periksa koneksi backend.");
     }
-    setTgtLang(newTargetLang);
-    setCurrentScreen("process");
-    setElapsedSeconds(0);
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = setInterval(() => {
-      setElapsedSeconds((prev) => prev + 1);
-    }, 1000);
-    processBatchQueue(newTargetLang);
   };
+
+  const handleOpenJob = async (id: string, resume: boolean) => {
+    const saved = await loadJob(id);
+    draftRecovery.current?.abort();
+    setJob(saved);
+    setFiles([]);
+    setSrcLang(saved.source);
+    setTgtLang(saved.target);
+    setElapsedSeconds(0);
+    setLogs([]);
+    if (resume) {
+      await runJob(saved);
+    } else {
+      setBatchResults(saved.pages.flatMap(toBatchResult));
+      setCurrentBatchIndex(0);
+      setCurrentScreen("result");
+    }
+  };
+
+  const handleReTranslateLanguage = async (newTargetLang: string) => {
+    try {
+      const pausedJob = showSameLangModal ? job : null;
+      await stopJob();
+      const originals = job
+        ? await Promise.all(job.pages.map(async (page, index) => {
+            const response = await fetch(sourceUrl(job.id, index));
+            if (!response.ok) throw new Error();
+            const blob = await response.blob();
+            return Object.assign(new File([blob], page.name, { type: blob.type }), {
+              archive: page.archive ?? undefined,
+            });
+          }))
+        : files;
+      if (!originals.length) throw new Error();
+      if (pausedJob && !pausedJob.pages.some((page) => page.result)) {
+        await studioRequest(`/api/jobs/${pausedJob.id}`, { method: "DELETE" });
+      }
+      await handleStartTranslate(newTargetLang, originals);
+    } catch {
+      toast.error(isEn ? "Could not start again with the selected language." : "Gagal memulai ulang dengan bahasa yang dipilih.");
+      setCurrentScreen("home");
+    }
+  };
+
+  const goHome = () => {
+    setFiles([]);
+    setJob(null);
+    setIsReRendering(false);
+    clearActiveDraft();
+    setCurrentScreen("home");
+  };
+
+  useEffect(() => {
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], [data-settings-dialog]")) return;
+      if (isLogModalOpen) {
+        setIsLogModalOpen(false);
+      } else if (currentScreen === "result" && !isReRendering) {
+        goHome();
+      }
+    };
+    // Dialogs handle Escape first during propagation.
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  });
 
   return (
     <AppShell
       currentScreen={currentScreen}
       settingsDraft={settingsDraft}
       onSaveSettings={handleSaveSettings}
-      onCacheCleared={() => {
-        clearActiveDraft();
-        setCurrentScreen("home");
-      }}
+      onCacheCleared={() => { if (!job && currentScreen === "result") goHome(); }}
       deviceSpecs={deviceSpecs}
     >
       <Toaster position="bottom-right" />
@@ -855,8 +868,11 @@ export default function Page() {
           onChangeTgt={setTgtLang}
           fontStyle={fontStyle}
           onChangeFontStyle={setFontStyle}
-          onSubmit={handleStartTranslate}
+          onSubmit={() => void handleStartTranslate()}
+          isPreparing={isPreparing}
+          onOpenJob={handleOpenJob}
           onRestoreProject={(restoredBatch) => {
+            setJob(null);
             setBatchResults(restoredBatch);
             setCurrentBatchIndex(0);
             setCurrentScreen("result");
@@ -866,12 +882,16 @@ export default function Page() {
       )}
 
       {/* Screen 2: Proses */}
-      {currentScreen === "process" && (
+      {currentScreen === "process" && job && (
         <ProcessScreen
-          files={files}
+          pages={job.pages}
+          jobId={job.id}
           currentFileIndex={currentFileIndex}
-          srcLang={srcLang}
-          tgtLang={tgtLang}
+          srcLang={detectedLanguage || job.source}
+          tgtLang={job.target}
+          completedStages={completedStages}
+          connectionState={connectionState}
+          isCancelling={isCancelling}
           elapsedSeconds={elapsedSeconds}
           currentStageIndex={currentStageIndex}
           subProgressText={subProgressText}
@@ -879,27 +899,21 @@ export default function Page() {
           isFailed={isFailed}
           errorType={errorType}
           errorMessage={errorMessage}
-          onRetryStage={processBatchQueue}
-          onCancelProcess={handleCancelProcess}
+          onRetryStage={() => void runJob(job, true)}
+          onCancelProcess={() => void handleCancelProcess()}
           showSameLangModal={showSameLangModal}
           onConfirmSameLangTypesetting={async () => {
-            setShowSameLangModal(false);
-            fetch(`${BACKEND_URL}/api/confirm-same-lang`, { method: "POST" }).catch(() => {});
-          }}
-          onChangeTargetLanguage={(newLang) => {
-            setShowSameLangModal(false);
-            if (newLang) {
-              setTgtLang(newLang);
-              processBatchQueue(newLang);
-            } else {
-              setCurrentScreen("home");
+            try {
+              await studioRequest("/api/confirm-same-lang", { method: "POST" });
+              setShowSameLangModal(false);
+            } catch {
+              toast.error(isEn ? "Could not reach the backend." : "Backend tidak dapat dihubungi.");
             }
           }}
-          onCancelAndDeleteUpload={() => {
-            setShowSameLangModal(false);
-            handleCancelProcess();
-            setFiles([]);
+          onChangeTargetLanguage={(newLang) => {
+            if (newLang) void handleReTranslateLanguage(newLang);
           }}
+          onCancelAndDeleteUpload={() => void handleCancelProcess(true)}
         />
       )}
 
@@ -923,13 +937,9 @@ export default function Page() {
           isReRendering={isReRendering}
           targetLang={tgtLang}
           onReTranslateLanguage={handleReTranslateLanguage}
-          onTranslateAnother={() => {
-            setFiles([]);
-            setIsReRendering(false);
-            clearActiveDraft();
-            setCurrentScreen("home");
-          }}
+          onTranslateAnother={goHome}
           onRestoreProject={(restoredBatch) => {
+            setJob(null);
             setBatchResults(restoredBatch);
             setCurrentBatchIndex(0);
             setCurrentScreen("result");

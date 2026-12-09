@@ -9,7 +9,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
+#[cfg(windows)]
+use tauri_plugin_updater::UpdaterExt;
 
 struct Backend(Child);
 
@@ -34,7 +36,7 @@ fn project_root() -> io::Result<Option<PathBuf>> {
         .map(PathBuf::from))
 }
 
-fn backend_command(app: &tauri::App) -> Result<Command, Box<dyn std::error::Error>> {
+fn backend_command(app: &AppHandle) -> Result<Command, Box<dyn std::error::Error>> {
     // Cargo output can still contain resources from an earlier installer build.
     if let Some(root) = project_root()? {
         let python = root.join(if cfg!(windows) {
@@ -92,7 +94,7 @@ fn backend_command(app: &tauri::App) -> Result<Command, Box<dyn std::error::Erro
     .into())
 }
 
-fn start_backend(app: &tauri::App) -> Result<Backend, Box<dyn std::error::Error>> {
+fn start_backend(app: &AppHandle) -> Result<Backend, Box<dyn std::error::Error>> {
     let address = ("127.0.0.1", 8000);
     if TcpStream::connect(address).is_ok() {
         return Err(io::Error::other(
@@ -174,10 +176,93 @@ fn open_external_url(url: &str) -> io::Result<()> {
     Command::new(opener).arg(url).spawn().map(|_| ())
 }
 
+fn stop_backend(app: &AppHandle) {
+    if let Ok(mut backend) = app.state::<Mutex<Option<Backend>>>().lock() {
+        backend.take();
+    }
+}
+
+#[tauri::command]
+fn updater_ready(app: AppHandle) -> bool {
+    cfg!(windows)
+        && env::current_exe().is_ok_and(|exe| exe.with_file_name("uninstall.exe").is_file())
+        && app
+            .config()
+            .plugins
+            .0
+            .get("updater")
+            .and_then(|config| config.get("pubkey"))
+            .and_then(|key| key.as_str())
+            .is_some_and(|key| !key.trim().is_empty())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn check_mirutl_update(app: AppHandle) -> Result<Option<String>, String> {
+    if !updater_ready(app.clone()) {
+        return Ok(None);
+    }
+    let update = app
+        .updater_builder()
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(update.map(|update| update.version))
+}
+
+#[cfg(windows)]
+#[tauri::command]
+async fn install_mirutl_update(app: AppHandle, version: String) -> Result<(), String> {
+    if !updater_ready(app.clone()) {
+        return Err("Signed updates are not configured for this installation.".into());
+    }
+    let before_exit = app.clone();
+    let update = app
+        .updater_builder()
+        .timeout(Duration::from_secs(600))
+        .on_before_exit(move || stop_backend(&before_exit))
+        .build()
+        .map_err(|error| error.to_string())?
+        .check()
+        .await
+        .map_err(|error| error.to_string())?
+        .filter(|update| update.version == version)
+        .ok_or_else(|| "The release changed. Check for updates again.".to_owned())?;
+
+    if let Err(error) = update.download_and_install(|_, _| {}, || {}).await {
+        if let Ok(mut backend) = app.state::<Mutex<Option<Backend>>>().lock() {
+            if backend.is_none() {
+                *backend =
+                    Some(start_backend(&app).map_err(|restart| format!("{error}; {restart}"))?);
+            }
+        }
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        updater_ready,
+        check_mirutl_update,
+        install_mirutl_update
+    ]);
+    #[cfg(not(windows))]
+    let builder = builder.invoke_handler(tauri::generate_handler![updater_ready]);
+
+    builder
         .setup(|app| {
-            let backend = start_backend(app)?;
+            #[cfg(windows)]
+            if updater_ready(app.handle().clone()) {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+            let backend = start_backend(app.handle())?;
             tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                 .on_new_window(|url, _| {
                     if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() {
@@ -195,9 +280,7 @@ fn main() {
         .expect("Could not start MiruTL Studio")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                if let Ok(mut backend) = app.state::<Mutex<Option<Backend>>>().lock() {
-                    backend.take();
-                }
+                stop_backend(app);
             }
         });
 }

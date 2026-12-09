@@ -9,14 +9,19 @@ import { ErrorCard, type ErrorType } from "./error-card";
 import { AlertCircle } from "lucide-react";
 
 import { SameLangModal } from "./same-lang-modal";
+import { sourceUrl, type StudioPage } from "@/lib/studio-jobs";
 
 interface ProcessScreenProps {
-  files: File[];
+  pages: StudioPage[];
+  jobId: string;
   currentFileIndex: number;
   srcLang: string;
   tgtLang: string;
   elapsedSeconds: number;
   currentStageIndex: number;
+  completedStages: number;
+  connectionState: "connected" | "checking" | "working" | "offline";
+  isCancelling: boolean;
   subProgressText?: string;
   logs: LogEntry[];
   isFailed: boolean;
@@ -31,12 +36,16 @@ interface ProcessScreenProps {
 }
 
 export const ProcessScreen: React.FC<ProcessScreenProps> = ({
-  files,
+  pages,
+  jobId,
   currentFileIndex,
   srcLang,
   tgtLang,
   elapsedSeconds,
   currentStageIndex,
+  completedStages,
+  connectionState,
+  isCancelling,
   subProgressText,
   logs,
   isFailed,
@@ -57,24 +66,38 @@ export const ProcessScreen: React.FC<ProcessScreenProps> = ({
     if (isFailed) setIsLogOpen(true);
   }, [isFailed]);
 
-  const totalFiles = files.length || 1;
-  const currentFile = files[currentFileIndex] || null;
-
-  const stagePercent = ((currentStageIndex + 1) / 5) * 100;
-  const totalBatchPercent = Math.min(
-    100,
-    Math.round(((currentFileIndex + stagePercent / 100) / totalFiles) * 100)
-  );
+  React.useEffect(() => {
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], [data-settings-dialog]") || showSameLangModal || isCancelling) return;
+      if (isFailed) onCancelProcess();
+      else setShowCancelDialog((open) => !open);
+      event.preventDefault();
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [isFailed, isCancelling, onCancelProcess, showSameLangModal]);
 
   const isEn = lang === "en";
+  const totalFiles = pages.length || 1;
+  const currentPage = pages[currentFileIndex];
+  const finished = pages.filter((page) => page.result).length;
+  const pageFraction = currentPage?.result ? 0 : completedStages / 5;
+  const totalBatchPercent = Math.min(100, Math.round((finished + pageFraction) * 100 / totalFiles));
+  const status = isCancelling ? (isEn ? "Stopping?" : "Menghentikan?")
+    : connectionState === "checking" ? (isEn ? "Checking connection?" : "Memeriksa koneksi?")
+    : connectionState === "working" ? (isEn ? "Connection lost ? backend working" : "Koneksi terputus ? backend masih bekerja")
+    : connectionState === "offline" ? (isEn ? "Backend offline" : "Backend tidak terhubung")
+    : isFailed ? (isEn ? "Failed" : "Gagal")
+    : showSameLangModal ? (isEn ? "Waiting for confirmation" : "Menunggu konfirmasi")
+    : t.process.statusRunning;
 
   return (
     <div className="w-full min-h-[calc(100dvh-var(--app-header-height))] bg-[var(--background)] flex flex-col items-center pt-12 pb-16 px-6 relative transition-colors">
       {/* 2.5px Sticky Top Progress Bar */}
-      <div className="fixed top-[56px] left-0 right-0 h-[2.5px] bg-[var(--border)] z-20">
+      <div role="progressbar" aria-label={isEn ? "Translation progress" : "Progres terjemahan"} aria-valuenow={totalBatchPercent} aria-valuemin={0} aria-valuemax={100} className="fixed top-[56px] left-0 right-0 h-[2.5px] bg-[var(--border)] z-20">
         <div
-          className="h-full bg-[var(--accent-600)] transition-all duration-300 ease-out shadow-sm"
-          style={{ width: `${isFailed ? totalBatchPercent : Math.max(5, totalBatchPercent)}%` }}
+          className={`h-full transition-all duration-300 ease-out ${isFailed ? "bg-[var(--error)]" : "bg-[var(--accent-600)]"}`}
+          style={{ width: `${totalBatchPercent}%` }}
         />
       </div>
 
@@ -87,15 +110,19 @@ export const ProcessScreen: React.FC<ProcessScreenProps> = ({
           <p className="text-[14px] text-[var(--fg-muted)]">
             {totalFiles > 1
               ? (isEn
-                  ? `Processing Page ${currentFileIndex + 1} of ${totalFiles} Comics`
-                  : `Memproses Halaman ${currentFileIndex + 1} dari ${totalFiles} Komik`)
+                  ? `Page ${currentFileIndex + 1} of ${totalFiles} ? ${totalBatchPercent}%`
+                  : `Halaman ${currentFileIndex + 1} dari ${totalFiles} ? ${totalBatchPercent}%`)
               : t.process.subtitle}
           </p>
         </div>
 
         {/* Job Card */}
         <JobCard
-          file={currentFile}
+          fileName={currentPage?.name}
+          archiveName={currentPage?.archive?.name}
+          thumbnailUrl={currentPage ? sourceUrl(jobId, currentFileIndex) : undefined}
+          status={status}
+          isFailed={isFailed}
           srcLang={srcLang}
           tgtLang={tgtLang}
           elapsedSeconds={elapsedSeconds}
@@ -114,7 +141,9 @@ export const ProcessScreen: React.FC<ProcessScreenProps> = ({
         {/* Vertical Stepper */}
         <StageStepper
           currentStageIndex={currentStageIndex}
+          completedStages={completedStages}
           subProgressText={subProgressText}
+          paused={showSameLangModal || isCancelling}
           isFailed={isFailed}
         />
 
@@ -131,6 +160,7 @@ export const ProcessScreen: React.FC<ProcessScreenProps> = ({
             <button
               type="button"
               onClick={() => setShowCancelDialog(true)}
+              disabled={isCancelling}
               className="h-10 px-5 rounded-[10px] text-[13px] font-semibold text-[var(--fg-muted)] hover:text-[var(--error)] hover:bg-[var(--error-bg)]/50 transition-colors"
             >
               {t.process.btnCancel}
@@ -141,7 +171,7 @@ export const ProcessScreen: React.FC<ProcessScreenProps> = ({
 
       {/* Confirmation Dialog for Cancel */}
       {showCancelDialog && (
-        <div className="fixed inset-0 z-50 bg-[#1C1B22]/40 backdrop-blur-[3px] flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" aria-label={t.process.dialogCancelTitle} className="fixed inset-0 z-50 bg-[#1C1B22]/40 backdrop-blur-[3px] flex items-center justify-center p-4">
           <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[16px] p-6 max-w-[400px] w-full shadow-2xl space-y-4 animate-in fade-in zoom-in duration-150">
             <div className="flex items-center space-x-3">
               <div className="w-9 h-9 rounded-full bg-[var(--error-bg)] flex items-center justify-center text-[var(--error)]">
@@ -183,6 +213,7 @@ export const ProcessScreen: React.FC<ProcessScreenProps> = ({
         onConfirmTypesetting={() => onConfirmSameLangTypesetting?.()}
         onChangeTargetLanguage={(newLang) => onChangeTargetLanguage?.(newLang)}
         onCancelAndDelete={() => onCancelAndDeleteUpload?.()}
+        onDismiss={onCancelProcess}
       />
     </div>
   );

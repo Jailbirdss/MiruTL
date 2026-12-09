@@ -10,6 +10,7 @@ import { ArtRestoreBrush } from "./art-restore-brush";
 import type { BubbleItem } from "./bubble-overlay";
 import { Tooltip } from "@/components/ui/tooltip";
 import { fetchImageExport } from "@/lib/image-export";
+import type { ComicArchive, PageOutcome } from "@/lib/studio-jobs";
 
 import JSZip from "jszip";
 import {
@@ -40,6 +41,8 @@ export interface BatchResultItem {
   pageIndex: number;
   fileName: string;
   zipOriginName?: string;
+  archive?: ComicArchive;
+  outcome?: PageOutcome;
   originalUrl: string;
   resultUrl: string;
   bubbles: BubbleItem[];
@@ -231,6 +234,19 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
 
   const isEn = lang === "en";
   const currentResult = batchResults[currentBatchIndex] || null;
+  useEffect(() => {
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], [data-settings-dialog]")) return;
+      if (showArtRestoreModal) setShowArtRestoreModal(false);
+      else if (showReorderModal) setShowReorderModal(false);
+      else if (isExportOpen) setIsExportOpen(false);
+      else if (isLangDropdownOpen) setIsLangDropdownOpen(false);
+      else return;
+      event.preventDefault();
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [showArtRestoreModal, showReorderModal, isExportOpen, isLangDropdownOpen]);
 
   const handleZoomIn = () => {
     if (transformRef.current) {
@@ -300,24 +316,41 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
     }
   };
 
+  const archiveOf = (item: BatchResultItem) => item.archive?.name || item.zipOriginName;
+  const groupOf = (item: BatchResultItem) => item.archive?.id || item.zipOriginName || "";
+  const archiveGroups = Array.from(new Set(batchResults.map(groupOf)));
+  const sourceArchive = archiveGroups.length === 1 ? archiveOf(batchResults[0]) : undefined;
+
+  const createImageArchive = async () => {
+    const zip = new JSZip();
+    const usedPaths = new Set<string>();
+    for (const [index, item] of batchResults.entries()) {
+      if (!item.resultUrl) continue;
+      const { blob, fileName } = await fetchImageExport(resolveFullUrl(item.resultUrl), item.fileName || `page_${index + 1}`);
+      const groupName = (archiveOf(item) || (isEn ? "Images" : "Gambar")).replace(/\.(zip|cbz)$/i, "").replace(/[<>:"/\\|?*]/g, "_");
+      const groupNumber = archiveGroups.indexOf(groupOf(item)) + 1;
+      const folder = archiveGroups.length > 1 ? `${String(groupNumber).padStart(3, "0")}-${groupName}/` : "";
+      const name = fileName.replace(/[<>:"/\\|?*]/g, "_");
+      let path = folder + name;
+      let suffix = 1;
+      while (usedPaths.has(path.toLowerCase())) {
+        path = `${folder}${suffix++}-${name}`;
+      }
+      usedPaths.add(path.toLowerCase());
+      zip.file(path, blob);
+    }
+    return zip.generateAsync({ type: "blob" });
+  };
+
   const handleDownloadZip = async () => {
     if (!batchResults || batchResults.length === 0) return;
     setIsZipping(true);
     try {
-      const zip = new JSZip();
-      for (let i = 0; i < batchResults.length; i++) {
-        const item = batchResults[i];
-        if (item.resultUrl) {
-          const fullUrl = resolveFullUrl(item.resultUrl);
-          const { blob, fileName } = await fetchImageExport(fullUrl, item.fileName || `page_${i + 1}`);
-          zip.file(fileName, blob);
-        }
-      }
-      const zipContent = await zip.generateAsync({ type: "blob" });
-      const zipOrigin = batchResults.find((b) => b.zipOriginName)?.zipOriginName;
+      const zipContent = await createImageArchive();
+      const zipOrigin = sourceArchive;
       let defaultZipName = "";
       if (zipOrigin) {
-        const base = zipOrigin.replace(/\.zip$/i, "");
+        const base = zipOrigin.replace(/\.(zip|cbz)$/i, "");
         defaultZipName = `MiruTL_${base}_Translated.zip`;
       } else {
         const firstFileName = batchResults[0]?.fileName || "";
@@ -367,20 +400,11 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
     if (!batchResults || batchResults.length === 0) return;
     setIsZipping(true);
     try {
-      const zip = new JSZip();
-      for (let i = 0; i < batchResults.length; i++) {
-        const item = batchResults[i];
-        if (item.resultUrl) {
-          const fullUrl = resolveFullUrl(item.resultUrl);
-          const { blob, fileName } = await fetchImageExport(fullUrl, item.fileName || `page_${i + 1}`);
-          zip.file(fileName, blob);
-        }
-      }
-      const zipContent = await zip.generateAsync({ type: "blob" });
-      const zipOrigin = batchResults.find((b) => b.zipOriginName)?.zipOriginName;
+      const zipContent = await createImageArchive();
+      const zipOrigin = sourceArchive;
       let defaultName = "";
       if (zipOrigin) {
-        const base = zipOrigin.replace(/\.zip$/i, "");
+        const base = zipOrigin.replace(/\.(zip|cbz)$/i, "");
         defaultName = `MiruTL_${base}_Comic.cbz`;
       } else {
         const firstFileName = batchResults[0]?.fileName || "";
@@ -573,6 +597,28 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
                 </button>
               </Tooltip>
             </div>
+          )}
+
+          {archiveGroups.length > 1 && (
+            <select aria-label={isEn ? "Jump to comic" : "Pilih judul komik"}
+              value={currentResult ? groupOf(currentResult) : ""}
+              onChange={(event) => onSelectBatchIndex(batchResults.findIndex((page) => groupOf(page) === event.target.value))}
+              className="max-w-44 truncate rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs">
+              {archiveGroups.map((id) => {
+                const first = batchResults.find((page) => groupOf(page) === id);
+                return <option key={id} value={id}>{(first && archiveOf(first)) || (isEn ? "Images" : "Gambar")}</option>;
+              })}
+            </select>
+          )}
+          {currentResult?.outcome === "no_text" && (
+            <span className="rounded-md bg-[var(--surface-muted)] px-2 py-1 text-xs text-[var(--fg-muted)]">
+              {isEn ? "No text found" : "Tidak ada teks"}
+            </span>
+          )}
+          {currentResult?.outcome === "typeset" && (
+            <span className="rounded-md bg-[var(--surface-muted)] px-2 py-1 text-xs text-[var(--fg-muted)]">
+              {isEn ? "Typeset only" : "Penataan teks"}
+            </span>
           )}
 
           {/* Bubbles Checkbox Toggle */}
@@ -933,7 +979,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
                 >
                   {tempBatchList.map((item, idx) => (
                     <Reorder.Item
-                      key={item.fileName}
+                      key={`${item.pageIndex}-${item.originalUrl}`}
                       value={item}
                       whileDrag={{ scale: 1.05, zIndex: 50 }}
                       className={`flex-shrink-0 w-48 p-3 rounded-[14px] border transition-colors flex flex-col items-center space-y-2 relative select-none cursor-grab active:cursor-grabbing ${
@@ -942,6 +988,11 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
                           : "bg-[var(--surface-muted)] border-[var(--border)] hover:border-[var(--border-strong)] shadow-xs"
                       }`}
                     >
+                      {archiveOf(item) && groupOf(item) !== (tempBatchList[idx - 1] && groupOf(tempBatchList[idx - 1])) && (
+                        <div className="w-full truncate border-b border-[var(--border)] pb-2 text-xs text-[var(--fg-muted)]">
+                          {archiveOf(item)}
+                        </div>
+                      )}
                       {/* Page Badge */}
                       <div className="w-full flex items-center justify-between text-[11px] font-bold px-0.5">
                         <span className="px-2 py-0.5 rounded-full bg-[var(--accent-600)] text-white text-[10px]">

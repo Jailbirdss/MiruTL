@@ -97,16 +97,27 @@ Install the Rust stable MSVC toolchain, C++ Build Tools with the Windows SDK, an
 
 From `gui`, use `npm run tauri -- dev` for desktop development or `npm run tauri -- build --no-bundle` for a standalone build that uses the checkout's `.venv`. Close any other MiruTL instance or server using port 8000 first.
 
-To build the NSIS installer, use a Windows x64 release environment with the Python dependencies and all required model caches populated. From the repository root, stage the CPU runtime and then build.
+To build the signed NSIS release, use a Windows x64 release environment with the Python dependencies and all required model caches populated. The release configuration embeds the MiruTL Tauri updater public key. Use the matching private key for every update.
 
 ```powershell
 .venv/Scripts/python.exe -m pip install --target gui/src-tauri/target/installer-payload/python/Lib/site-packages --no-deps --index-url https://download.pytorch.org/whl/cpu torch==2.6.0+cpu torchvision==0.21.0+cpu
 .venv/Scripts/python.exe -B gui/src-tauri/stage_installer.py
 Set-Location gui
-npm run tauri -- build --target x86_64-pc-windows-msvc --config src-tauri/tauri.installer.conf.json
+$signingDirectory = Join-Path $env:USERPROFILE '.tauri\mirutl'
+$encryptedPassword = Get-Content -LiteralPath (Join-Path $signingDirectory 'mirutl-password.dpapi') -Raw
+$env:TAURI_SIGNING_PRIVATE_KEY = Join-Path $signingDirectory 'mirutl.key'
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = (
+    [pscredential]::new('MiruTL signing', (ConvertTo-SecureString $encryptedPassword))
+).GetNetworkCredential().Password
+try {
+    npm.cmd run tauri -- build --target x86_64-pc-windows-msvc --config src-tauri/tauri.installer.conf.json
+} finally {
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+}
 ```
 
-The installer appears in `gui/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`.
+The example reads the password protected by Windows DPAPI under the Windows account that created the file. Release automation can supply the same password and private key through its secret store. The installer and its `.sig` appear under `gui/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`. Upload them and a `latest.json` manifest that points to the published installer. [Tauri updater manifest format](https://v2.tauri.app/plugin/updater/#static-json-file)
 
 ## Support
 

@@ -474,6 +474,8 @@ class OCRProcessor:
         lang = self.lang
 
         engine = self._engines.get(lang)
+        if engine is None:
+            raise RuntimeError(f"Mesin OCR tidak tersedia untuk {lang}.")
         actual_engine = engine
         engine_name = {
             "jp": "manga-ocr",
@@ -489,16 +491,15 @@ class OCRProcessor:
                 "zh": "easyocr-ch_sim",
             }.get(lang, engine_name)
 
+        readable = 0
         for det in detections:
             crop = self._crop_bubble(image, det.bbox)
-            if engine is None:
-                print(f"[OCR] Engine tidak tersedia untuk lang '{lang}' — skip bubble #{det.idx}")
-                continue
             try:
                 text, conf = engine.read(crop)
             except Exception as e:
                 print(f"[OCR] Error pada bubble #{det.idx}: {e}")
-                text, conf = "", 0.0
+                continue
+            readable += 1
 
             if not text.strip():
                 print(f"[OCR] Bubble #{det.idx}: kosong (skip)")
@@ -515,6 +516,8 @@ class OCRProcessor:
                 confidence=conf,
             ))
 
+        if detections and not readable:
+            raise RuntimeError(f"OCR {lang} gagal membaca semua area teks.")
         print(f"[OCR] Selesai: {len(results)}/{len(detections)} bubble punya teks")
         return results
 

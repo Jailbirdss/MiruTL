@@ -20,6 +20,8 @@ import time
 from abc import ABC, abstractmethod
 from pathlib import Path
 
+import requests
+
 from pipeline.ocr import OCRResult
 
 
@@ -183,7 +185,6 @@ class OpenAICompatibleTranslator(TranslatorBase):
         prompt_mode: str = "v2_universal",
         custom_prompt: str | None = None,
     ) -> list[str]:
-        import requests
 
         if not texts:
             return []
@@ -287,7 +288,7 @@ class OpenAICompatibleTranslator(TranslatorBase):
                     result = [match[1] for match in numbered if match] if all(numbered) else None
             except (AttributeError, KeyError, IndexError, TypeError, ValueError):
                 result = None
-            if isinstance(result, list) and len(result) == len(texts) and all(isinstance(t, str) for t in result):
+            if isinstance(result, list) and len(result) == len(texts) and all(isinstance(t, str) and t.strip() for t in result):
                 return result
             raise TranslationError(f"Respons model tidak berisi {len(texts)} terjemahan yang valid. Coba model lain.")
 
@@ -373,7 +374,6 @@ class AnthropicTranslator(TranslatorBase):
         prompt_mode: str = "v2_universal",
         custom_prompt: str | None = None,
     ) -> list[str]:
-        import requests
 
         if not texts:
             return []
@@ -402,31 +402,12 @@ class AnthropicTranslator(TranslatorBase):
             "messages": [{"role": "user", "content": user_content}],
         }
 
-        try:
-            print(f"[Translate API] Calling Anthropic ({self.model})...")
-            response = requests.post(self.endpoint, headers=headers, json=payload, timeout=30)
-            response.raise_for_status()
+        return request_provider_translations(
+            "Anthropic", self.endpoint, len(texts),
+            lambda data: data["content"][0]["text"],
+            headers=headers, json=payload,
+        )
 
-            res_data = response.json()
-            raw_content = res_data["content"][0]["text"].strip()
-
-            if raw_content.startswith("```"):
-                raw_content = raw_content.split("```")[1]
-                if raw_content.startswith("json"):
-                    raw_content = raw_content[4:].strip()
-                raw_content = raw_content.strip()
-
-            translated_list = json.loads(raw_content)
-            if isinstance(translated_list, list):
-                res = [str(t) for t in translated_list]
-                if len(res) < len(texts):
-                    res.extend(texts[len(res):])
-                return res[:len(texts)]
-            return texts
-
-        except Exception as e:
-            print(f"[Translate API] ERROR Anthropic: {e} — fallback")
-            return [f"[{target_lang.upper()}] {text}" for text in texts]
 
 
 class GeminiTranslator(TranslatorBase):
@@ -448,7 +429,6 @@ class GeminiTranslator(TranslatorBase):
         prompt_mode: str = "v2_universal",
         custom_prompt: str | None = None,
     ) -> list[str]:
-        import requests
 
         if not texts:
             return []
@@ -475,31 +455,12 @@ class GeminiTranslator(TranslatorBase):
             "generationConfig": {"temperature": 0.1},
         }
 
-        try:
-            print(f"[Translate API] Calling Gemini ({self.model})...")
-            response = requests.post(endpoint, json=payload, timeout=30)
-            response.raise_for_status()
+        return request_provider_translations(
+            "Gemini", endpoint, len(texts),
+            lambda data: data["candidates"][0]["content"]["parts"][0]["text"],
+            json=payload,
+        )
 
-            res_data = response.json()
-            raw_content = res_data["candidates"][0]["content"]["parts"][0]["text"].strip()
-
-            if raw_content.startswith("```"):
-                raw_content = raw_content.split("```")[1]
-                if raw_content.startswith("json"):
-                    raw_content = raw_content[4:].strip()
-                raw_content = raw_content.strip()
-
-            translated_list = json.loads(raw_content)
-            if isinstance(translated_list, list):
-                res = [str(t) for t in translated_list]
-                if len(res) < len(texts):
-                    res.extend(texts[len(res):])
-                return res[:len(texts)]
-            return texts
-
-        except Exception as e:
-            print(f"[Translate API] ERROR Gemini: {e} — fallback")
-            return [f"[{target_lang.upper()}] {text}" for text in texts]
 
 
 class CustomEndpointTranslator(OpenAICompatibleTranslator):
@@ -522,66 +483,58 @@ class CustomEndpointTranslator(OpenAICompatibleTranslator):
 # Factory function
 # ----------------------------------------------------------
 
-def get_translator() -> TranslatorBase:
-    """
-    Buat translator instance berdasarkan env vars.
-    Default: StubTranslator (aman untuk Fase 1).
+def request_provider_translations(provider, endpoint, count, read_text, **request_options):
+    try:
+        response = requests.post(endpoint, timeout=35, **request_options)
+    except requests.RequestException:
+        raise TranslationError(f"Tidak bisa menghubungi {provider}. Periksa koneksi.") from None
+    check_chat_status(response.status_code)
+    try:
+        content = read_text(response.json()).strip()
+        if content.startswith("```"):
+            content = content.split("```")[1].strip().removeprefix("json").strip()
+        result = json.loads(content)
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+        result = None
+    if isinstance(result, list) and len(result) == count and all(isinstance(text, str) and text.strip() for text in result):
+        return result
+    raise TranslationError(f"Respons {provider} tidak berisi {count} terjemahan yang valid.")
 
-    Untuk enable real translate:
-    Set ENABLE_REAL_TRANSLATE=1 dan TRANSLATE_PROVIDER=openrouter|mistral|openai|gemini|anthropic|custom di .env
-    """
-    if os.getenv("ENABLE_REAL_TRANSLATE", "0") != "1":
+
+def get_translator(
+    *, provider: str | None = None, api_key: str | None = None,
+    model: str | None = None, endpoint: str | None = None, require_provider: bool = False,
+) -> TranslatorBase:
+    if not require_provider and os.getenv("ENABLE_REAL_TRANSLATE", "0") != "1":
         print("[Translate] Mode: STUB (set ENABLE_REAL_TRANSLATE=1 untuk enable real API)")
         return StubTranslator()
 
-    provider = os.getenv("TRANSLATE_PROVIDER", "openrouter").lower()
-    model = os.getenv("TRANSLATE_MODEL", "")
-
-    if provider == "openrouter":
-        api_key = os.getenv("OPENROUTER_API_KEY", "")
-        if not api_key:
-            print("[Translate] WARNING: OPENROUTER_API_KEY kosong — fallback ke stub")
-            return StubTranslator()
-        return OpenRouterTranslator(api_key=api_key, model=model or "openrouter/free")
-
-    elif provider == "mistral":
-        api_key = os.getenv("MISTRAL_API_KEY", "")
-        if not api_key:
-            print("[Translate] WARNING: MISTRAL_API_KEY kosong — fallback ke stub")
-            return StubTranslator()
-        return MistralTranslator(api_key=api_key, model=model or "mistral-small-latest")
-
-    elif provider == "openai":
-        api_key = os.getenv("OPENAI_API_KEY", "")
-        if not api_key:
-            print("[Translate] WARNING: OPENAI_API_KEY kosong — fallback ke stub")
-            return StubTranslator()
-        return OpenAITranslator(api_key=api_key, model=model or "gpt-4o-mini")
-
-    elif provider == "gemini":
-        api_key = os.getenv("GEMINI_API_KEY", "")
-        if not api_key:
-            print("[Translate] WARNING: GEMINI_API_KEY kosong — fallback ke stub")
-            return StubTranslator()
-        return GeminiTranslator(api_key=api_key, model=model or "gemini-1.5-flash")
-
-    elif provider == "anthropic":
-        api_key = os.getenv("ANTHROPIC_API_KEY", "")
-        if not api_key:
-            print("[Translate] WARNING: ANTHROPIC_API_KEY kosong — fallback ke stub")
-            return StubTranslator()
-        return AnthropicTranslator(api_key=api_key, model=model or "claude-3-haiku-20240307")
-
-    elif provider == "custom":
-        api_key = os.getenv("CUSTOM_API_KEY", "")
-        endpoint = os.getenv("CUSTOM_ENDPOINT_URL", "")
+    configured = os.getenv("TRANSLATE_PROVIDER", "openrouter").lower().strip()
+    provider = (provider or configured).lower().strip()
+    model = (model or "").strip() or (os.getenv("TRANSLATE_MODEL", "") if provider == configured else "")
+    if provider == "custom":
+        endpoint = (endpoint or os.getenv("CUSTOM_ENDPOINT_URL", "")).strip()
         if not endpoint:
             raise TranslationError("Isi URL API untuk Custom Endpoint di pengaturan MiruTL.")
-        return CustomEndpointTranslator(api_key=api_key, model=model or "default", endpoint=endpoint)
+        return CustomEndpointTranslator(
+            api_key=(api_key or os.getenv("CUSTOM_API_KEY", "")).strip(),
+            model=model or "default", endpoint=endpoint,
+        )
 
-    else:
-        print(f"[Translate] Provider tidak dikenal: {provider} — fallback ke stub")
-        return StubTranslator()
+    providers = {
+        "openrouter": (OpenRouterTranslator, "openrouter/free"),
+        "mistral": (MistralTranslator, "mistral-small-latest"),
+        "openai": (OpenAITranslator, "gpt-4o-mini"),
+        "gemini": (GeminiTranslator, "gemini-1.5-flash"),
+        "anthropic": (AnthropicTranslator, "claude-3-haiku-20240307"),
+    }
+    if provider not in providers:
+        raise TranslationError("Provider terjemahan tidak dikenal.")
+    api_key = (api_key or os.getenv(f"{provider.upper()}_API_KEY", "")).strip()
+    if not api_key:
+        raise TranslationError(f"Isi API key untuk {provider} di pengaturan MiruTL.")
+    translator, default_model = providers[provider]
+    return translator(api_key=api_key, model=model or default_model)
 
 
 

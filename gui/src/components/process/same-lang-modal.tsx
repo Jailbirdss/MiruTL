@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Type, ArrowRight, AlertCircle, Trash2, Globe, ChevronDown, Check } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
@@ -11,6 +11,7 @@ interface SameLangModalProps {
   onConfirmTypesetting: () => void;
   onChangeTargetLanguage: (newLang?: string) => void;
   onCancelAndDelete: () => void;
+  onDismiss?: () => void;
 }
 
 export const SameLangModal: React.FC<SameLangModalProps> = ({
@@ -19,10 +20,23 @@ export const SameLangModal: React.FC<SameLangModalProps> = ({
   onConfirmTypesetting,
   onChangeTargetLanguage,
   onCancelAndDelete,
+  onDismiss,
 }) => {
   const { lang } = useI18n();
   const isEn = lang === "en";
   const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], [data-settings-dialog]")) return;
+      event.preventDefault();
+      if (isLangMenuOpen) setIsLangMenuOpen(false);
+      else onDismiss?.();
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [isLangMenuOpen, isOpen, onDismiss]);
 
   const langOptions = [
     { code: "id", label: isEn ? "Indonesian" : "Bahasa Indonesia" },
@@ -47,7 +61,7 @@ export const SameLangModal: React.FC<SameLangModalProps> = ({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 bg-[#1C1B22]/65 backdrop-blur-md flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" aria-label={isEn ? "Confirm same language" : "Konfirmasi bahasa yang sama"} className="fixed inset-0 z-50 bg-[#1C1B22]/65 backdrop-blur-md flex items-center justify-center p-4">
           <motion.div
             initial={{ opacity: 0, scale: 0.95, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}

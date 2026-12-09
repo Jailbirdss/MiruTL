@@ -74,6 +74,7 @@ def main():
     code = payload / "code"
     code.mkdir(exist_ok=True)
     shutil.copy2(root / "server.py", code / "server.py")
+    shutil.copy2(root / "studio_jobs.py", code / "studio_jobs.py")
     copy_tree(root / "pipeline", code / "pipeline", "Tutorial", "Readme")
     copy_tree(root / "glossary", code / "glossary")
     copy_tree(root / "fonts", payload / "fonts")

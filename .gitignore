@@ -42,6 +42,7 @@ scratch/
 .idea/
 # Uploads & Temp
 uploads/
+/studio/
 
 # Node.js / Next.js GUI
 node_modules/

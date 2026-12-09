@@ -19,6 +19,7 @@ import platform
 import subprocess
 from pathlib import Path
 from typing import Optional, List
+from uuid import UUID
 import urllib.parse
 
 if sys.platform == "win32":
@@ -32,10 +33,12 @@ import json
 import psutil
 import torch  # type: ignore[import-untyped]
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Request
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.datastructures import UploadFile as MultipartFile
 from PIL import Image
 
 # Setup Logging
@@ -46,12 +49,15 @@ logger = logging.getLogger("server")
 from pipeline.core import run_pipeline
 from pipeline.config import OUTPUT_DIR, FONT_CANDIDATES
 from pipeline.detector import BubbleDetection
-from pipeline.translator import TranslationError, TranslationResult, check_chat_status, custom_chat_endpoint
+from pipeline.translator import TranslationError, TranslationResult, check_chat_status, custom_chat_endpoint, get_translator
 from pipeline.renderer import render_translations
+from studio_jobs import IMAGE_EXTENSIONS, JobOptions, StudioJobs
 
 BASE_DIR = Path(os.environ.get("MIRUTL_DATA_DIR") or Path(__file__).resolve().parent)
 UPLOAD_DIR = BASE_DIR / "uploads"
 OUTPUT_DIR_PATH = Path(OUTPUT_DIR)
+JOBS = StudioJobs(BASE_DIR / "studio", OUTPUT_DIR_PATH)
+TRANSLATION_LOCK = threading.Lock()
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR_PATH.mkdir(parents=True, exist_ok=True)
@@ -65,14 +71,26 @@ def remove_readonly(func, path, exc_info):
     except Exception:
         pass
 
+def cleanup_page_cache(folder: Path, stamp: str):
+    for suffix in ("debug_detection.jpg", "ocr.json", "translated.json"):
+        path = folder / f"{stamp}_{suffix}"
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            logger.warning("Could not remove temporary file %s: %s", path.name, error)
+
+
 def cleanup_temp_files():
-    """Removes all temporary uploads and output cache files."""
+    """Remove legacy temp files and intermediate artifacts from saved jobs."""
     gc.collect()
     time.sleep(0.05)
     for target_dir in [UPLOAD_DIR, OUTPUT_DIR_PATH]:
         if not target_dir.exists():
             continue
         for item in target_dir.glob("*"):
+            if target_dir == OUTPUT_DIR_PATH and item.name.startswith("studio_"):
+                cleanup_page_cache(item, item.name)
+                continue
             try:
                 if item.is_file() or item.is_symlink():
                     try:
@@ -239,12 +257,61 @@ def health_check():
 @app.post("/api/cleanup-cache")
 def api_cleanup_cache():
     """Manual endpoint to clean up temporary uploads and output cache files."""
+    if not TRANSLATION_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "Terjemahan masih berjalan.")
     try:
         cleanup_temp_files()
         return {"status": "success", "message": "Cache temporary berhasil dibersihkan."}
     except Exception as e:
         logger.error(f"[Cleanup] Failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        TRANSLATION_LOCK.release()
+
+
+@app.get("/api/jobs")
+def list_jobs():
+    return JOBS.list()
+
+
+@app.post("/api/jobs", status_code=201)
+async def create_job(request: Request):
+    async with request.form(max_files=10000) as form:
+        options = form.get("options")
+        files = form.getlist("files")
+        if not isinstance(options, str) or not all(isinstance(file, MultipartFile) for file in files):
+            raise HTTPException(422, "Daftar halaman atau pengaturan tidak valid.")
+        try:
+            parsed = JobOptions.model_validate_json(options)
+        except ValueError:
+            raise HTTPException(422, "Pengaturan pekerjaan tidak valid.") from None
+        return await run_in_threadpool(JOBS.create, parsed, files)
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: UUID):
+    return JOBS.get(job_id)
+
+
+@app.get("/api/jobs/{job_id}/pages/{index}/source")
+def get_job_source(job_id: UUID, index: int):
+    _, _, source = JOBS.page(job_id, index)
+    return FileResponse(source)
+
+
+@app.delete("/api/jobs/{job_id}", status_code=204)
+def delete_job(job_id: UUID):
+    if not TRANSLATION_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "Terjemahan masih berjalan.")
+    try:
+        JOBS.delete(job_id)
+    finally:
+        TRANSLATION_LOCK.release()
+
+
+@app.get("/api/translation-status")
+def translation_status():
+    return {"running": TRANSLATION_LOCK.locked()}
 
 RESUME_SAME_LANG_EVENT = threading.Event()
 
@@ -274,65 +341,24 @@ def normalize_lang_code(code: str) -> str:
     if s in ("auto", "autodetect", "detect"): return "auto"
     return s
 
-_ENV_KEY_MAP = {
-    "openrouter":  "OPENROUTER_API_KEY",
-    "mistral":     "MISTRAL_API_KEY",
-    "openai":      "OPENAI_API_KEY",
-    "gemini":      "GEMINI_API_KEY",
-    "anthropic":   "ANTHROPIC_API_KEY",
-    "custom":      "CUSTOM_API_KEY",
-}
-
-def _apply_provider_env(service: Optional[str], api_key: Optional[str], model_id: Optional[str], endpoint_url: Optional[str], processing_device: Optional[str]) -> dict:
-    saved = {}
-    svc = (service or "openrouter").lower().strip()
-    target_env_key = _ENV_KEY_MAP.get(svc, "OPENROUTER_API_KEY")
-
-    for k in ["ENABLE_REAL_TRANSLATE", "TRANSLATE_PROVIDER", "TRANSLATE_MODEL", "CUSTOM_ENDPOINT_URL", "FORCE_CPU", target_env_key]:
-        saved[k] = os.environ.get(k)
-
-    if api_key or svc == "custom":
-        os.environ["ENABLE_REAL_TRANSLATE"] = "1"
-        os.environ["TRANSLATE_PROVIDER"] = svc
-        os.environ[target_env_key] = (api_key or "").strip()
-        os.environ["TRANSLATE_MODEL"] = (model_id or "").strip()
-        if svc == "custom":
-            os.environ["CUSTOM_ENDPOINT_URL"] = (endpoint_url or "").strip()
-
-    if processing_device:
-        dev = processing_device.lower().strip()
-        if dev == "cpu":
-            os.environ["FORCE_CPU"] = "1"
-        elif dev in ("gpu", "auto", "cuda"):
-            os.environ["FORCE_CPU"] = "0"
-
-    return saved
-
-def _restore_provider_env(saved: dict):
-    for k, v in saved.items():
-        if v is None:
-            os.environ.pop(k, None)
-        else:
-            os.environ[k] = v
-
-def _handle_glossary_temp(glossary_input: Optional[str]) -> Optional[str]:
+def _handle_glossary(glossary_input: Optional[str]) -> tuple[Optional[str], Optional[Path]]:
     if not glossary_input or not glossary_input.strip():
-        return None
+        return None, None
     try:
         if os.path.exists(glossary_input):
-            return glossary_input
+            return glossary_input, None
         data = json.loads(glossary_input)
         if isinstance(data, dict) and data:
             temp_path = UPLOAD_DIR / f"glossary_{uuid.uuid4().hex[:6]}.json"
             with open(temp_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
-            return str(temp_path)
+            return str(temp_path), temp_path
     except Exception:
         pass
-    return None
+    return None, None
 
 @app.post("/api/translate")
-async def translate_image(
+def translate_image(
     file: UploadFile = File(...),
     lang: str = Form("auto"),
     target: str = Form("id"),
@@ -361,19 +387,17 @@ async def translate_image(
     if file_ext not in [".jpg", ".jpeg", ".png", ".webp", ".bmp"]:
         raise HTTPException(status_code=400, detail="Format file tidak didukung. Gunakan JPG, PNG, WEBP, atau BMP.")
     
-    unique_id = uuid.uuid4().hex[:8]
-    safe_filename = f"upload_{unique_id}{file_ext}"
-    input_path = UPLOAD_DIR / safe_filename
-    
-    with open(input_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-        
-    saved_env = _apply_provider_env(service, api_key, model_id, endpoint_url, processing_device)
-    glossary_path = _handle_glossary_temp(glossary)
-    norm_lang = normalize_lang_code(lang)
-    norm_target = normalize_lang_code(target)
+    if not TRANSLATION_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "Terjemahan masih berjalan.")
+    input_path = UPLOAD_DIR / f"upload_{uuid.uuid4().hex[:8]}{file_ext}"
+    glossary_temp = None
 
     try:
+        with input_path.open("wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+        glossary_path, glossary_temp = _handle_glossary(glossary)
+        norm_lang = normalize_lang_code(lang)
+        norm_target = normalize_lang_code(target)
         logger.info(f"Starting pipeline for image: {input_path.name} (Source: {norm_lang}, Target: {norm_target}, Service: {service or 'openrouter'})")
         
         pipe_res = run_pipeline(
@@ -386,7 +410,11 @@ async def translate_image(
             no_inpaint=bool(no_inpaint),
             glossary=glossary_path,
             prompt_mode=prompt_mode or "v2_universal",
-            custom_prompt=custom_prompt
+            custom_prompt=custom_prompt,
+            translator_factory=lambda: get_translator(
+                provider=service, api_key=api_key, model=model_id,
+                endpoint=endpoint_url, require_provider=True,
+            ),
         )
 
         result_img_path = pipe_res.get("output_result_image") or ""
@@ -399,6 +427,7 @@ async def translate_image(
             
         return {
             "status": "success",
+            "outcome": pipe_res["outcome"],
             "elapsed_seconds": elapsed_time,
             "bubble_count": len(translated_bubbles),
             "original_image_url": f"/uploads/{input_path.name}",
@@ -412,9 +441,9 @@ async def translate_image(
         logger.error(f"Pipeline translation failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Pipeline error: {str(e)}")
     finally:
-        _restore_provider_env(saved_env)
-        if glossary_path and os.path.exists(glossary_path) and "glossary_" in glossary_path:
-            try: os.unlink(glossary_path)
+        TRANSLATION_LOCK.release()
+        if glossary_temp:
+            try: glossary_temp.unlink(missing_ok=True)
             except Exception: pass
         if memory_mode == "eco":
             if torch.cuda.is_available(): torch.cuda.empty_cache()
@@ -423,7 +452,9 @@ async def translate_image(
 
 @app.post("/api/translate-stream")
 async def translate_image_stream(
-    file: UploadFile = File(...),
+    file: Optional[UploadFile] = File(None),
+    job_id: Optional[UUID] = Form(None),
+    page_index: int = Form(0),
     original_filename: Optional[str] = Form(None),
     lang: str = Form("auto"),
     target: str = Form("id"),
@@ -438,144 +469,169 @@ async def translate_image_stream(
     glossary: Optional[str] = Form(None),
     confidence: Optional[float] = Form(None),
     no_inpaint: Optional[bool] = Form(False),
-    processing_device: Optional[str] = Form(None),
     memory_mode: Optional[str] = Form(None),
     text_case: Optional[str] = Form(None),
+    auto_cleanup: bool = Form(True),
 ):
-    """
-    Streaming Translation Endpoint (SSE):
-    Streams real-time pipeline progress events per stage (stage 0-4) and log messages.
-    """
-    file_ext = os.path.splitext(file.filename or "")[1].lower()
-    if not file_ext:
-        ct = (file.content_type or "").lower()
-        if "webp" in ct: file_ext = ".webp"
-        elif "png" in ct: file_ext = ".png"
-        elif "jpeg" in ct or "jpg" in ct: file_ext = ".jpg"
-        elif "bmp" in ct: file_ext = ".bmp"
-        else: file_ext = ".png"
-
-    if file_ext not in [".jpg", ".jpeg", ".png", ".webp", ".bmp"]:
-        raise HTTPException(status_code=400, detail="Format file tidak didukung.")
-    
-    unique_id = uuid.uuid4().hex[:8]
-    safe_filename = f"upload_{unique_id}{file_ext}"
-    input_path = UPLOAD_DIR / safe_filename
-    
-    with open(input_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-        
-    saved_env = _apply_provider_env(service, api_key, model_id, endpoint_url, processing_device)
-    glossary_path = _handle_glossary_temp(glossary)
-    norm_lang = normalize_lang_code(lang)
-    norm_target = normalize_lang_code(target)
-
-    # Reset cancel & pause flags at the start of every new translation job
-    CANCEL_EVENT.clear()
-    RESUME_SAME_LANG_EVENT.clear()
-
-    events_queue: queue.Queue = queue.Queue()
-
-    def progress_cb(stage: int, status: str, msg: str):
-        if status == "completed_lang":
-            events_queue.put({"type": "detected_lang", "detected_lang": msg})
-        elif status == "same_lang_pause":
-            events_queue.put({"type": "same_lang_pause", "detected_lang": msg})
-            # Strictly block worker thread until user clicks Confirm or Cancel in UI modal!
-            logger.info("[Pipeline] Pausing pipeline for user confirmation on same-language typesetting mode...")
-            while not RESUME_SAME_LANG_EVENT.is_set() and not CANCEL_EVENT.is_set():
-                time.sleep(0.2)
-            logger.info("[Pipeline] Unpaused pipeline worker thread.")
+    if not TRANSLATION_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "Backend masih memproses halaman. Coba lagi setelah selesai.")
+    input_path = None
+    try:
+        job = None
+        if job_id is not None:
+            job, page, input_path = JOBS.page(job_id, page_index)
+            if page["result"] is not None:
+                TRANSLATION_LOCK.release()
+                event = {"type": "result", "result": page["result"]}
+                return StreamingResponse(
+                    iter([f"data: {json.dumps(event)}\n\n"]), media_type="text/event-stream"
+                )
+            lang, target = job["source"], job["target"]
+            original_filename = page["name"]
+            original_url = f"/api/jobs/{job_id.hex}/pages/{page_index}/source"
+            JOBS.discard_output(input_path.stem)
         else:
-            events_queue.put({"type": "progress", "stage": stage, "status": status, "message": msg})
+            if file is None:
+                raise HTTPException(422, "Unggah gambar atau pilih halaman dari pekerjaan tersimpan.")
+            extension = Path(file.filename or "").suffix.lower()
+            if not extension:
+                extension = {
+                    "image/webp": ".webp", "image/jpeg": ".jpg", "image/bmp": ".bmp",
+                }.get(file.content_type, ".png")
+            if extension not in IMAGE_EXTENSIONS:
+                raise HTTPException(415, "Format file tidak didukung.")
+            input_path = UPLOAD_DIR / f"upload_{uuid.uuid4().hex[:8]}{extension}"
+            with input_path.open("wb") as buffer:
+                shutil.copyfileobj(file.file, buffer)
+            original_url = f"/uploads/{input_path.name}"
 
-    def run_worker():
-        try:
-            start_time = time.time()
-            pipe_res = run_pipeline(
-                image_path=str(input_path),
-                src_lang=norm_lang,
-                tgt_lang=norm_target,
-                font_family=font,
-                text_case=text_case,
-                confidence=confidence,
-                no_inpaint=bool(no_inpaint),
-                glossary=glossary_path,
-                prompt_mode=prompt_mode or "v2_universal",
-                custom_prompt=custom_prompt,
-                progress_callback=progress_cb,
-                app_lang=app_lang or "id",
-                original_filename=original_filename or file.filename,
-                cancel_event=CANCEL_EVENT,
-            )
-            result_img_path = pipe_res.get("output_result_image") or ""
-            detection_debug_path = pipe_res.get("output_debug_detection") or ""
-            inpaint_debug_path = pipe_res.get("output_debug_inpainted") or detection_debug_path
-            translated_bubbles = pipe_res.get("bubbles") or []
-            elapsed_time = round(time.time() - start_time, 2)
+        glossary_path, glossary_temp = _handle_glossary(glossary)
+        CANCEL_EVENT.clear()
+        RESUME_SAME_LANG_EVENT.clear()
+        events = queue.Queue()
+        disconnected = threading.Event()
+        waiting = threading.Event()
+        stage = 0
 
-            res_url = to_static_url(Path(result_img_path)) if result_img_path else ""
-            det_url = to_static_url(Path(detection_debug_path)) if detection_debug_path else ""
-            inp_url = to_static_url(Path(inpaint_debug_path)) if inpaint_debug_path else ""
+        def progress(stage_index: int, status: str, message: str):
+            nonlocal stage
+            stage = stage_index
+            if status == "completed_lang":
+                events.put({"type": "detected_lang", "detected_lang": message})
+            elif status == "same_lang_pause":
+                waiting.set()
+                events.put({"type": "same_lang_pause", "detected_lang": message})
+                while not RESUME_SAME_LANG_EVENT.wait(0.2):
+                    if disconnected.is_set():
+                        CANCEL_EVENT.set()
+                        break
+                waiting.clear()
+            else:
+                events.put({"type": "progress", "stage": stage, "status": status, "message": message})
 
-            events_queue.put({
-                "type": "result",
-                "result": {
+        def run_worker():
+            event = {"type": "error", "error": "Proses terjemahan berhenti.", "stage": stage}
+            try:
+                started = time.monotonic()
+                data = run_pipeline(
+                    image_path=str(input_path),
+                    src_lang=lang,
+                    tgt_lang=target,
+                    font_family=font,
+                    text_case=text_case,
+                    confidence=confidence,
+                    no_inpaint=bool(no_inpaint),
+                    glossary=glossary_path,
+                    prompt_mode=prompt_mode or "v2_universal",
+                    custom_prompt=custom_prompt,
+                    progress_callback=progress,
+                    app_lang=app_lang or "id",
+                    original_filename=original_filename or (file.filename if file else None),
+                    cancel_event=CANCEL_EVENT,
+                    translator_factory=lambda: get_translator(
+                        provider=service, api_key=api_key, model=model_id,
+                        endpoint=endpoint_url, require_provider=True,
+                    ),
+                )
+                if CANCEL_EVENT.is_set():
+                    raise InterruptedError()
+                output = data.get("output_result_image")
+                if not output or not Path(output).is_file():
+                    raise RuntimeError("Pipeline tidak menghasilkan gambar.")
+                bubbles = data.get("bubbles", [])
+                result = {
                     "status": "success",
-                    "elapsed_seconds": elapsed_time,
-                    "bubble_count": len(translated_bubbles),
-                    "original_image_url": f"/uploads/{input_path.name}",
-                    "result_image_url": res_url,
-                    "detection_debug_url": det_url,
-                    "inpaint_debug_url": inp_url,
-                    "bubbles": translated_bubbles,
+                    "outcome": data["outcome"],
+                    "elapsed_seconds": round(time.monotonic() - started, 2),
+                    "bubble_count": len(bubbles),
+                    "original_image_url": original_url,
+                    "result_image_url": to_static_url(Path(output)),
+                    "bubbles": bubbles,
                 }
-            })
-        except InterruptedError:
-            # Pipeline was cancelled at a checkpoint — notify frontend cleanly and clean up partial files
-            logger.info("[Cancel] Pipeline stopped cleanly at checkpoint. Cleaning up partial upload & output files...")
-            events_queue.put({"type": "cancelled", "message": "Proses berhasil dibatalkan."})
-
-            # Clean up uploaded input file
-            if input_path and input_path.exists():
+                inpainted = data.get("output_debug_inpainted")
+                detection = data.get("output_debug_detection")
+                if inpainted:
+                    result["inpaint_debug_url"] = to_static_url(Path(inpainted))
+                if detection and (job is None or not auto_cleanup):
+                    result["detection_debug_url"] = to_static_url(Path(detection))
+                if job_id is not None:
+                    JOBS.finish_page(job_id, job, page_index, result)
+                    if auto_cleanup:
+                        cleanup_page_cache(Path(output).parent, input_path.stem)
+                event = {"type": "result", "result": result}
+            except InterruptedError:
+                event = {"type": "cancelled", "message": "Proses dibatalkan."}
+            except TranslationError as error:
+                message = str(error)
+                kind = "apiKeyError" if message.startswith(("HTTP 401:", "HTTP 403:", "Isi API key")) else "generic"
+                event = {"type": "error", "error": message, "kind": kind, "stage": stage}
+            except Exception:
+                logger.exception("Translation pipeline failed at stage %s", stage)
+                event = {"type": "error", "error": "Pemrosesan halaman gagal. Periksa gambar atau coba ulang.", "stage": stage}
+            finally:
                 try:
-                    os.unlink(input_path)
-                    logger.info(f"[Cancel Clean] Deleted uploaded file: {input_path}")
-                except Exception as e:
-                    logger.warning(f"[Cancel Clean] Failed to delete uploaded file: {e}")
+                    if event["type"] != "result":
+                        JOBS.discard_output(input_path.stem)
+                        if job is None:
+                            input_path.unlink(missing_ok=True)
+                    if glossary_temp:
+                        glossary_temp.unlink(missing_ok=True)
+                    if memory_mode == "eco":
+                        if torch.cuda.is_available():
+                            torch.cuda.empty_cache()
+                        gc.collect()
+                except Exception:
+                    logger.exception("Could not clean up translation workspace")
+                finally:
+                    TRANSLATION_LOCK.release()
+                    events.put(event)
 
-            # Clean up partial output folder
-            target_out_dir = OUTPUT_DIR_PATH / input_path.stem
-            if target_out_dir.exists():
-                try:
-                    shutil.rmtree(target_out_dir)
-                    logger.info(f"[Cancel Clean] Deleted partial output directory: {target_out_dir}")
-                except Exception as e:
-                    logger.warning(f"[Cancel Clean] Failed to delete output directory: {e}")
-        except Exception as e:
-            events_queue.put({"type": "error", "error": str(e)})
-        finally:
-            _restore_provider_env(saved_env)
-            if glossary_path and os.path.exists(glossary_path) and "glossary_" in glossary_path:
-                try: os.unlink(glossary_path)
-                except Exception: pass
-            if memory_mode == "eco":
-                if torch.cuda.is_available(): torch.cuda.empty_cache()
-                gc.collect()
-
-    thread = threading.Thread(target=run_worker)
-    thread.start()
+        threading.Thread(target=run_worker, daemon=True).start()
+    except Exception:
+        TRANSLATION_LOCK.release()
+        raise
 
     async def event_generator():
-        while True:
-            try:
-                evt = events_queue.get_nowait()
-                yield f"data: {json.dumps(evt)}\n\n"
-                if evt.get("type") in ("result", "error", "cancelled"):
+        last_heartbeat = time.monotonic()
+        try:
+            while True:
+                try:
+                    event = events.get_nowait()
+                except queue.Empty:
+                    if time.monotonic() - last_heartbeat >= 5:
+                        yield ": keepalive\n\n"
+                        last_heartbeat = time.monotonic()
+                    await asyncio.sleep(0.08)
+                    continue
+                yield f"data: {json.dumps(event)}\n\n"
+                if event["type"] in ("result", "error", "cancelled"):
                     break
-            except queue.Empty:
-                yield ": keepalive\n\n"
-                await asyncio.sleep(0.08)
+        finally:
+            disconnected.set()
+            if waiting.is_set():
+                # Unblock a same-language prompt that can no longer be answered.
+                CANCEL_EVENT.set()
+                RESUME_SAME_LANG_EVENT.set()
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
@@ -602,12 +658,7 @@ class ReRenderRequest(BaseModel):
 @app.post("/api/cleanup-temp")
 def trigger_cleanup_temp():
     """Trigger workspace temp cache cleanup when starting another comic or resetting session."""
-    try:
-        cleanup_temp_files()
-        return {"status": "success", "message": "Temp cache cleaned up."}
-    except Exception as e:
-        logger.warning(f"Error during manual temp cleanup: {e}")
-        return {"status": "success", "message": str(e)}
+    return api_cleanup_cache()
 
 class ReInpaintRequest(BaseModel):
     image_url: str

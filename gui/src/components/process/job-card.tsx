@@ -5,19 +5,27 @@ import { useI18n } from "@/lib/i18n";
 import { FileImage } from "lucide-react";
 
 interface JobCardProps {
-  file: File | null;
+  fileName?: string;
+  archiveName?: string;
+  thumbnailUrl?: string;
+  status: string;
+  isFailed: boolean;
   srcLang: string;
   tgtLang: string;
   elapsedSeconds: number;
 }
 
 export const JobCard: React.FC<JobCardProps> = ({
-  file,
+  fileName,
+  archiveName,
+  thumbnailUrl,
+  status,
+  isFailed,
   srcLang,
   tgtLang,
   elapsedSeconds,
 }) => {
-  const { t, lang } = useI18n();
+  const { lang } = useI18n();
   const isEn = lang === "en";
 
   const formatTime = (sec: number) => {
@@ -49,9 +57,9 @@ export const JobCard: React.FC<JobCardProps> = ({
       <div className="flex items-center space-x-3.5 min-w-0">
         {/* Thumbnail or Icon */}
         <div className="w-12 h-12 rounded-[10px] bg-[var(--surface-muted)] border border-[var(--border)] flex-shrink-0 overflow-hidden flex items-center justify-center">
-          {file ? (
+          {thumbnailUrl ? (
             <img
-              src={URL.createObjectURL(file)}
+              src={thumbnailUrl}
               alt="Job thumbnail"
               className="w-full h-full object-cover"
             />
@@ -63,8 +71,9 @@ export const JobCard: React.FC<JobCardProps> = ({
         {/* Info */}
         <div className="min-w-0">
           <p className="text-[14px] font-semibold text-[var(--fg)] truncate max-w-[300px]">
-            {file?.name || (isEn ? "Comic Panel" : "Panel Komik")}
+            {fileName || (isEn ? "Comic Panel" : "Panel Komik")}
           </p>
+          {archiveName && <p className="truncate text-xs text-[var(--fg-subtle)]">{archiveName}</p>}
           <p className="text-[13px] text-[var(--fg-muted)] mt-0.5 font-medium">
             {getLangName(srcLang)} → {getLangName(tgtLang)}
           </p>
@@ -76,8 +85,8 @@ export const JobCard: React.FC<JobCardProps> = ({
         <span className="text-[14px] font-mono font-medium text-[var(--fg)] tabular-nums block">
           {formatTime(elapsedSeconds)}
         </span>
-        <span className="inline-block mt-0.5 px-2.5 py-0.5 rounded-[6px] bg-[var(--accent-50)] dark:bg-[var(--accent-100)]/10 text-[var(--accent-600)] dark:text-[var(--accent-500)] text-[12px] font-semibold border border-[var(--accent-600)]/20">
-          {t.process.statusRunning}
+        <span role="status" className={`inline-block max-w-52 mt-0.5 px-2.5 py-0.5 rounded-[6px] text-[12px] font-semibold ${isFailed ? "bg-[var(--error-bg)] text-[var(--error)]" : "bg-[var(--accent-50)] text-[var(--accent-600)]"}`}>
+          {status}
         </span>
       </div>
     </div>
