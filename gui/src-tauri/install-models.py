@@ -3,6 +3,7 @@
 import hashlib
 import http.client
 import json
+import os
 import re
 import shutil
 import sys
@@ -95,7 +96,13 @@ def main(root):
     manifest = json.loads(Path(__file__).with_name("models.json").read_text(encoding="utf-8"))
     partial_dir = root / ".downloads"
     partial_dir.mkdir(parents=True, exist_ok=True)
+    update_status = os.getenv("MIRUTL_UPDATE_STATUS")
     for index, record in enumerate(manifest["downloads"], start=1):
+        if update_status:
+            try:
+                Path(update_status).write_text(f"models {index} {len(manifest['downloads'])}", encoding="ascii")
+            except OSError:
+                pass
         label = f"[{index}/{len(manifest['downloads'])}] {record['name']}"
         entries = [entry for entry in record["files"] if not matches(root / entry["path"], entry)]
         if not entries:

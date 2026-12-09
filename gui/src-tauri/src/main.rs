@@ -12,6 +12,10 @@ use std::{
 use tauri::{AppHandle, Manager};
 #[cfg(windows)]
 use tauri_plugin_updater::UpdaterExt;
+#[cfg(windows)]
+mod windows_update;
+#[cfg(windows)]
+use windows_update::{install_mirutl_update, mirutl_completed_update, UpdateGate};
 
 struct Backend(Child);
 
@@ -213,43 +217,13 @@ async fn check_mirutl_update(app: AppHandle) -> Result<Option<String>, String> {
     Ok(update.map(|update| update.version))
 }
 
-#[cfg(windows)]
-#[tauri::command]
-async fn install_mirutl_update(app: AppHandle, version: String) -> Result<(), String> {
-    if !updater_ready(app.clone()) {
-        return Err("Signed updates are not configured for this installation.".into());
-    }
-    let before_exit = app.clone();
-    let update = app
-        .updater_builder()
-        .timeout(Duration::from_secs(600))
-        .on_before_exit(move || stop_backend(&before_exit))
-        .build()
-        .map_err(|error| error.to_string())?
-        .check()
-        .await
-        .map_err(|error| error.to_string())?
-        .filter(|update| update.version == version)
-        .ok_or_else(|| "The release changed. Check for updates again.".to_owned())?;
-
-    if let Err(error) = update.download_and_install(|_, _| {}, || {}).await {
-        if let Ok(mut backend) = app.state::<Mutex<Option<Backend>>>().lock() {
-            if backend.is_none() {
-                *backend =
-                    Some(start_backend(&app).map_err(|restart| format!("{error}; {restart}"))?);
-            }
-        }
-        return Err(error.to_string());
-    }
-    Ok(())
-}
-
 #[tauri::command]
 fn device_ui_language() -> Option<&'static str> {
     #[cfg(windows)]
     {
         // The low ten bits of a LANGID contain the Windows primary language ID.
-        let language = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() } & 0x03ff;
+        let language =
+            unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() } & 0x03ff;
         Some(if language == 0x21 { "id" } else { "en" })
     }
     #[cfg(not(windows))]
@@ -259,16 +233,40 @@ fn device_ui_language() -> Option<&'static str> {
 }
 
 fn main() {
+    #[cfg(windows)]
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(windows_update::HELPER_FLAG)) {
+        if let Err(error) = windows_update::run_helper() {
+            eprintln!("Could not open the update window: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let builder = tauri::Builder::default();
     #[cfg(windows)]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        device_ui_language,
-        updater_ready,
-        check_mirutl_update,
-        install_mirutl_update
-    ]);
+    let builder = builder
+        .manage(UpdateGate::default())
+        .invoke_handler(tauri::generate_handler![
+            device_ui_language,
+            updater_ready,
+            check_mirutl_update,
+            install_mirutl_update,
+            mirutl_completed_update
+        ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window
+                    .state::<UpdateGate>()
+                    .0
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    api.prevent_close();
+                }
+            }
+        });
     #[cfg(not(windows))]
-    let builder = builder.invoke_handler(tauri::generate_handler![updater_ready, device_ui_language]);
+    let builder =
+        builder.invoke_handler(tauri::generate_handler![updater_ready, device_ui_language]);
 
     builder
         .setup(|app| {

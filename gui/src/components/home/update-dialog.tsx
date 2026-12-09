@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowRight, ArrowUpRight, Download, LoaderCircle, X } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
+import { UpdateProgressCard, type UpdateProgress } from "./update-progress";
 
 interface UpdateDialogProps {
   current: string;
@@ -13,13 +14,14 @@ interface UpdateDialogProps {
   canInstall: boolean;
   installing: boolean;
   statusMessage?: string;
+  progress: UpdateProgress | null;
   onInstall: () => void;
   onLater: () => void;
   onShown: (version: string) => void;
 }
 
 export function UpdateDialog({
-  current, available, releaseUrl, installable, canInstall, installing, statusMessage, onInstall, onLater, onShown,
+  current, available, releaseUrl, installable, canInstall, installing, statusMessage, progress, onInstall, onLater, onShown,
 }: UpdateDialogProps) {
   const { lang } = useI18n();
   const isEn = lang === "en";
@@ -49,11 +51,25 @@ export function UpdateDialog({
     };
   }, [available, onShown]);
 
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (installing && dialog && !dialog.open && !document.querySelector("dialog[open], [data-settings-dialog]")) {
+      dialog.showModal();
+      setVisible(true);
+      onShown(available);
+    }
+  }, [available, installing, onShown]);
+
   return (
-    <dialog ref={dialogRef} aria-labelledby="update-dialog-title" aria-describedby="update-dialog-description"
-      onCancel={(event) => { event.preventDefault(); onLater(); }}
-      className="m-auto max-h-[calc(100dvh-32px)] w-[min(34rem,calc(100vw-32px))] max-w-none overflow-y-auto rounded-[22px] border-0 bg-transparent p-0 text-[var(--fg)] backdrop:bg-[#211831]/65">
-      {visible && (
+    <dialog ref={dialogRef} aria-labelledby={progress ? "update-progress-title" : "update-dialog-title"}
+      aria-describedby={progress ? "update-progress-description" : "update-dialog-description"}
+      onCancel={(event) => { event.preventDefault(); if (!installing) onLater(); }}
+      className="m-auto max-h-[calc(100dvh-32px)] w-[min(35rem,calc(100vw-32px))] max-w-none overflow-y-auto rounded-[22px] border-0 bg-transparent p-0 text-[var(--fg)] backdrop:bg-[#211831]/65">
+      {visible && progress && (
+        <UpdateProgressCard lang={lang} current={current} version={available} progress={progress}
+          onClose={onLater} onRetry={canInstall && !installing ? onInstall : undefined} />
+      )}
+      {visible && !progress && (
         <motion.div initial={reduceMotion ? false : { opacity: 0, scale: 0.98, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           transition={{ duration: reduceMotion ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}

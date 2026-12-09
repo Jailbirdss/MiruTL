@@ -183,6 +183,19 @@ html:has([data-studio-home]) { scrollbar-width: none; }
   border-radius: 10px;
   background: var(--surface-muted);
 }
+
+.mirutl-update-indeterminate { animation: mirutl-update-slide 1.45s ease-in-out infinite alternate; }
+@keyframes mirutl-update-arrive {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes mirutl-update-slide {
+  from { transform: translateX(0); }
+  to { transform: translateX(200%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mirutl-update-indeterminate { animation: none; }
+}
 .studio-version {
   color: var(--fg-muted);
   font: .6875rem var(--font-geist-mono), ui-monospace, monospace;

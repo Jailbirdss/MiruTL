@@ -119,23 +119,30 @@ class StubTranslator(TranslatorBase):
 # ----------------------------------------------------------
 
 class TranslationError(RuntimeError):
-    pass
+    def __init__(self, message: str, english: str):
+        super().__init__(message)
+        self.english = english
+
+    def localized(self, language: str | None) -> str:
+        return self.english if language == "en" else str(self)
 
 
 def check_chat_status(status: int):
     if 200 <= status < 300:
         return
     if 300 <= status < 400:
-        message = "API mengalihkan permintaan. Gunakan URL chat completions resmi provider."
+        message = ("API mengalihkan permintaan. Gunakan URL chat completions resmi provider.",
+                   "The API redirected the request. Use the provider's official chat completions URL.")
     else:
         message = {
-            401: "API key ditolak.",
-            402: "Kredit atau batas pengeluaran tidak mencukupi.",
-            403: "Akses provider atau model ditolak.",
-            404: "Endpoint atau Model ID tidak ditemukan.",
-            429: "Kuota atau batas laju provider tercapai. Coba lagi nanti atau pilih model lain.",
-        }.get(status, "Provider gagal memproses permintaan.")
-    raise TranslationError(f"HTTP {status}: {message}")
+            401: ("API key ditolak.", "The API key was rejected."),
+            402: ("Kredit atau batas pengeluaran tidak mencukupi.", "The provider's credit or spending limit was reached."),
+            403: ("Akses provider atau model ditolak.", "Access to the provider or model was denied."),
+            404: ("Endpoint atau Model ID tidak ditemukan.", "The endpoint or model ID could not be found."),
+            429: ("Kuota atau batas laju provider tercapai. Coba lagi nanti atau pilih model lain.",
+                  "The provider's quota or rate limit was reached. Try again later or choose another model."),
+        }.get(status, ("Provider gagal memproses permintaan.", "The provider could not process the request."))
+    raise TranslationError(f"HTTP {status}: {message[0]}", f"HTTP {status}: {message[1]}")
 
 
 def custom_chat_endpoint(endpoint: str) -> str:
@@ -146,7 +153,7 @@ def custom_chat_endpoint(endpoint: str) -> str:
         if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.fragment:
             raise ValueError
     except ValueError:
-        raise TranslationError("Masukkan URL API HTTP(S) yang valid.") from None
+        raise TranslationError("Masukkan URL API HTTP(S) yang valid.", "Enter a valid HTTP(S) API URL.") from None
 
     path = url.path.rstrip("/")
     if not path or path.endswith("/v1"):
@@ -270,7 +277,8 @@ class OpenAICompatibleTranslator(TranslatorBase):
                 if attempt < 2:
                     time.sleep(1.5)
                     continue
-                raise TranslationError("Tidak bisa menghubungi provider. Periksa koneksi dan URL API.") from None
+                raise TranslationError("Tidak bisa menghubungi provider. Periksa koneksi dan URL API.",
+                                       "Could not reach the provider. Check your connection and the API URL.") from None
 
             if response.status_code == 429 and attempt < 2:
                 time.sleep((attempt + 1) * 2)
@@ -290,7 +298,8 @@ class OpenAICompatibleTranslator(TranslatorBase):
                 result = None
             if isinstance(result, list) and len(result) == len(texts) and all(isinstance(t, str) and t.strip() for t in result):
                 return result
-            raise TranslationError(f"Respons model tidak berisi {len(texts)} terjemahan yang valid. Coba model lain.")
+            raise TranslationError(f"Respons model tidak berisi {len(texts)} terjemahan yang valid. Coba model lain.",
+                                   f"The model did not return {len(texts)} valid translations. Try another model.")
 
 
 
@@ -487,7 +496,8 @@ def request_provider_translations(provider, endpoint, count, read_text, **reques
     try:
         response = requests.post(endpoint, timeout=35, **request_options)
     except requests.RequestException:
-        raise TranslationError(f"Tidak bisa menghubungi {provider}. Periksa koneksi.") from None
+        raise TranslationError(f"Tidak bisa menghubungi {provider}. Periksa koneksi.",
+                               f"Could not reach {provider}. Check your connection.") from None
     check_chat_status(response.status_code)
     try:
         content = read_text(response.json()).strip()
@@ -498,7 +508,8 @@ def request_provider_translations(provider, endpoint, count, read_text, **reques
         result = None
     if isinstance(result, list) and len(result) == count and all(isinstance(text, str) and text.strip() for text in result):
         return result
-    raise TranslationError(f"Respons {provider} tidak berisi {count} terjemahan yang valid.")
+    raise TranslationError(f"Respons {provider} tidak berisi {count} terjemahan yang valid.",
+                           f"{provider} did not return {count} valid translations.")
 
 
 def get_translator(
@@ -513,7 +524,8 @@ def get_translator(
     configured = os.getenv("TRANSLATE_PROVIDER", "openrouter").lower().strip() if use_environment else ""
     provider = (provider or "").strip().lower() or configured
     if not provider:
-        raise TranslationError("Pilih dan simpan layanan penerjemah di pengaturan MiruTL.")
+        raise TranslationError("Pilih dan simpan layanan penerjemah di pengaturan MiruTL.",
+                               "Choose and save a translation service in MiruTL settings.")
     model = (model or "").strip() or (os.getenv("TRANSLATE_MODEL", "").strip() if provider == configured else "")
     api_key = (api_key or "").strip()
     if provider == "custom":
@@ -522,7 +534,8 @@ def get_translator(
             endpoint = os.getenv("CUSTOM_ENDPOINT_URL", "").strip()
             api_key = api_key or os.getenv("CUSTOM_API_KEY", "").strip()
         if not endpoint:
-            raise TranslationError("Isi URL API untuk Custom Endpoint di pengaturan MiruTL.")
+            raise TranslationError("Isi URL API untuk Custom Endpoint di pengaturan MiruTL.",
+                                   "Enter the Custom Endpoint API URL in MiruTL settings.")
         return CustomEndpointTranslator(
             api_key=api_key, model=model or "default", endpoint=endpoint,
         )
@@ -535,11 +548,12 @@ def get_translator(
         "anthropic": (AnthropicTranslator, "claude-3-haiku-20240307"),
     }
     if provider not in providers:
-        raise TranslationError("Provider terjemahan tidak dikenal.")
+        raise TranslationError("Provider terjemahan tidak dikenal.", "Unknown translation provider.")
     if not api_key and use_environment:
         api_key = os.getenv(f"{provider.upper()}_API_KEY", "").strip()
     if not api_key:
-        raise TranslationError(f"Isi API key untuk {provider} di pengaturan MiruTL.")
+        raise TranslationError(f"Isi API key untuk {provider} di pengaturan MiruTL.",
+                               f"Enter the API key for {provider} in MiruTL settings.")
     translator, default_model = providers[provider]
     return translator(api_key=api_key, model=model or default_model)
 

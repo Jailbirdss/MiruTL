@@ -53,7 +53,8 @@ export function TranslationHistory({ onOpenJob }: TranslationHistoryProps) {
     try {
       await onOpenJob(job.id, job.finished < job.total);
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      console.error("Could not open the saved translation", error);
+      setError(isEn ? "Could not open the saved translation." : "Gagal membuka terjemahan tersimpan.");
     } finally {
       setBusy(null);
     }
@@ -67,7 +68,8 @@ export function TranslationHistory({ onOpenJob }: TranslationHistoryProps) {
       setJobs((previous) => previous?.filter((job) => job.id !== id) ?? null);
       setDeleteId(null);
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      console.error("Could not delete the saved translation", error);
+      setError(isEn ? "Could not delete the saved translation." : "Gagal menghapus terjemahan tersimpan.");
     } finally {
       setBusy(null);
     }

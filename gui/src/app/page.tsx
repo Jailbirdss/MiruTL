@@ -10,7 +10,7 @@ import { DetailLog, type LogEntry } from "@/components/process/detail-log";
 import type { ErrorType } from "@/components/process/error-card";
 import type { DeviceSpecs, SettingsDraft } from "@/components/shell/settings-sheet";
 import { Toaster, toast } from "sonner";
-import { COPY, FRIENDLY_LOG_MESSAGES } from "@/lib/copy";
+import { FRIENDLY_LOG_MESSAGES } from "@/lib/copy";
 import { languagePreference, useI18n } from "@/lib/i18n";
 import { motion, AnimatePresence } from "framer-motion";
 import { loadApiSettings, saveApiSettings } from "@/lib/api-settings";
@@ -98,9 +98,14 @@ export default function Page() {
     const savedConfidence = localStorage.getItem("manga_translator_confidence");
     const savedGlossary = localStorage.getItem("manga_translator_glossary");
 
-    let parsedGlossary: Record<string, string> = { "Sensei": "Guru", "Onii-chan": "Kakak" };
+    let parsedGlossary: Record<string, string> = {};
     try {
-      if (savedGlossary) parsedGlossary = JSON.parse(savedGlossary);
+      const glossary = savedGlossary ? JSON.parse(savedGlossary) : null;
+      if (glossary && typeof glossary === "object" && !Array.isArray(glossary)) {
+        parsedGlossary = Object.fromEntries(Object.entries(glossary).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
+        ));
+      }
     } catch {
       // ignore
     }
@@ -142,7 +147,6 @@ export default function Page() {
     if (newSettings.glossary) {
       localStorage.setItem("manga_translator_glossary", JSON.stringify(newSettings.glossary));
     }
-    toast.success(COPY.settings.toastSaveSuccess);
   };
 
   // Fetch Health Info from Backend
@@ -300,7 +304,8 @@ export default function Page() {
       setBatchResults([]);
       await runJob(newJob);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : (isEn ? "Could not save the job." : "Pekerjaan gagal disimpan."));
+      console.error("Could not save the translation job", error);
+      toast.error(isEn ? "Could not save the job." : "Pekerjaan gagal disimpan.");
     } finally {
       preparationLock.current = false;
       setIsPreparing(false);
@@ -435,7 +440,7 @@ export default function Page() {
       setShowSameLangModal(false);
       if (!cancelRequested.current) {
         setCurrentScreen("home");
-        toast.info(terminal.message);
+        toast.info(isEn ? "Translation cancelled." : "Terjemahan dibatalkan.");
       }
       return null;
     }

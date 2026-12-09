@@ -448,7 +448,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
       window.URL.revokeObjectURL(url);
       toast.success(t.result.toastSaveProjectSuccess);
     } catch {
-      toast.error("Gagal menyimpan berkas proyek.");
+      toast.error(isEn ? "Could not save the project file." : "Gagal menyimpan berkas proyek.");
     }
   };
 
@@ -469,7 +469,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
               toast.success(t.result.toastLoadProjectSuccess);
             }
           } catch {
-            toast.error("Format berkas proyek tidak valid.");
+            toast.error(isEn ? "The project file format is invalid." : "Format berkas proyek tidak valid.");
           }
         };
         reader.readAsText(file);
@@ -484,7 +484,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
     try {
       const printWin = window.open("", "_blank");
       if (!printWin) {
-        toast.error("Gagal membuka jendela PDF. Mohon izinkan popup.");
+        toast.error(isEn ? "Could not open the PDF window. Allow pop-ups and try again." : "Gagal membuka jendela PDF. Izinkan pop-up lalu coba lagi.");
         return;
       }
 

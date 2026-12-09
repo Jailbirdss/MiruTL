@@ -1,5 +1,19 @@
+!macro MIRUTL_UPDATE_STAGE PHASE
+  ReadEnvStr $R8 "MIRUTL_UPDATE_STATUS"
+  ${If} $R8 != ""
+    ClearErrors
+    FileOpen $R9 "$R8" w
+    ${IfNot} ${Errors}
+      FileWrite $R9 "${PHASE}"
+      FileClose $R9
+    ${EndIf}
+    ClearErrors
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   SetDetailsView show
+  !insertmacro MIRUTL_UPDATE_STAGE "extracting"
   DetailPrint "Extracting the MiruTL backend..."
   CreateDirectory "$INSTDIR\backend"
   nsExec::ExecToLog '"$SYSDIR\tar.exe" -xf "$INSTDIR\backend-payload.zip" -C "$INSTDIR\backend"'
@@ -10,6 +24,7 @@
     Quit
   ${EndIf}
   Delete "$INSTDIR\backend-payload.zip"
+  !insertmacro MIRUTL_UPDATE_STAGE "models"
   DetailPrint "Downloading OCR and inpainting models..."
   nsExec::ExecToLog '"$INSTDIR\backend\python\python.exe" -I -B -u "$INSTDIR\backend\installer\install-models.py" "$LOCALAPPDATA\com.mirutl.studio\models"'
   Pop $0
@@ -18,6 +33,7 @@
     SetErrorLevel 1
     Quit
   ${EndIf}
+  !insertmacro MIRUTL_UPDATE_STAGE "finishing"
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

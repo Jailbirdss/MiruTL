@@ -1952,12 +1952,15 @@ dependencies = [
 
 [[package]]
 name = "mirutl-studio"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
+ "base64 0.23.1",
+ "minisign-verify",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-updater",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 

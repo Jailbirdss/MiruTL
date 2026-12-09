@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Header } from "./header";
 import { SettingsSheet, type DeviceSpecs, type SettingsDraft } from "./settings-sheet";
 import { AnimatePresence, motion } from "framer-motion";
-import { COPY } from "@/lib/copy";
+import { useI18n } from "@/lib/i18n";
 import { toast } from "sonner";
 import { ApiKeyGuide } from "./api-key-guide";
 import { loadApiSettings } from "@/lib/api-settings";
@@ -12,6 +13,11 @@ import { WorkspaceTour } from "./workspace-tour";
 
 const GUIDE_SEEN = "mirutl_illustrated_api_guide_seen";
 const TOUR_SEEN = "mirutl_workspace_tour_seen";
+
+function UpdateCompleteNotice({ version }: { version: string }) {
+  const { lang } = useI18n();
+  return <>{lang === "en" ? `MiruTL Studio v${version} was installed.` : `MiruTL Studio v${version} berhasil dipasang.`}</>;
+}
 
 export type ScreenState = "home" | "process" | "result";
 
@@ -32,11 +38,25 @@ export const AppShell: React.FC<AppShellProps> = ({
   deviceSpecs,
   children,
 }) => {
+  const { t } = useI18n();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [initialSettingsTab, setInitialSettingsTab] = useState<"services" | "appearance" | "device" | "about">("services");
   const [reopenDraft, setReopenDraft] = useState<SettingsDraft | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const completionShown = useRef(false);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    void invoke<string | null>("mirutl_completed_update").then((version) => {
+      if (active && version && !completionShown.current) {
+        completionShown.current = true;
+        toast.success(<UpdateCompleteNotice version={version} />);
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -64,11 +84,11 @@ export const AppShell: React.FC<AppShellProps> = ({
 
     if (!saved && unsavedDraft) {
       setReopenDraft(unsavedDraft);
-      toast(COPY.settings.toastUnsavedTitle, {
-        description: COPY.settings.toastUnsavedBody,
+      toast(t.settings.toastUnsavedTitle, {
+        description: t.settings.toastUnsavedBody,
         duration: 6000,
         action: {
-          label: COPY.settings.toastUnsavedAction,
+          label: t.settings.toastUnsavedAction,
           onClick: () => {
             setIsSettingsOpen(true);
           },

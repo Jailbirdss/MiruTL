@@ -123,10 +123,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [isUnloading, setIsUnloading] = useState(false);
 
   // Glosarium State
-  const [glossaryItems, setGlossaryItems] = useState<Record<string, string>>(initialSettings.glossary || {
-    "Sensei": "Guru",
-    "Onii-chan": "Kakak"
-  });
+  const [glossaryItems, setGlossaryItems] = useState<Record<string, string>>(initialSettings.glossary ?? {});
   const [newOrigTerm, setNewOrigTerm] = useState("");
   const [newTransTerm, setNewTransTerm] = useState("");
 
@@ -261,6 +258,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const activeKeyTest = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (saveStatus === "success") toast.success(t.settings.toastSaveSuccess);
+  }, [saveStatus, t.settings.toastSaveSuccess]);
+
+  useEffect(() => {
     setTestStatus("idle");
     setTestMessage("");
     return () => activeKeyTest.current?.abort();
@@ -284,7 +285,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       setDefaultFont(source.defaultFont || "auto");
       setTextCase(source.textCase || "uppercase");
       setConfidenceThreshold(source.confidenceThreshold || 0.45);
-      if (source.glossary) setGlossaryItems(source.glossary);
+      setGlossaryItems(source.glossary ?? {});
       setProviderConfigs(
         source.providerConfigs || {
           [source.service || "openrouter"]: {
@@ -337,6 +338,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
           api_key: apiKey.trim(),
           model_id: modelId.trim(),
           endpoint_url: endpointUrl.trim(),
+          app_lang: lang,
         }),
       });
       const data = await res.json();
@@ -360,7 +362,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       const text = await navigator.clipboard.readText();
       if (text) {
         setApiKey(text.trim());
-        toast.info("Key pasted from clipboard.");
+        toast.info(isEn ? "Key pasted from clipboard." : "API key ditempel dari clipboard.");
       }
     } catch {
       // Permission denied
@@ -371,38 +373,31 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
     setAppLanguage(languagePreference(newLang));
   };
 
-  const handleSave = () => {
-    setSaveStatus("saving");
-    setLang(appLanguage);
-
-    const finalConfigs = {
-      ...providerConfigs,
-      [service]: {
-        apiKey: apiKey.trim(),
-        modelId: modelId.trim(),
-        endpointUrl: endpointUrl.trim(),
-      },
+  const getDraft = (): SettingsDraft => {
+    const preset = { apiKey: apiKey.trim(), modelId: modelId.trim(), endpointUrl: endpointUrl.trim() };
+    return {
+      service,
+      ...preset,
+      customPrompt: customPrompt.trim(),
+      promptMode,
+      processingDevice,
+      appLanguage,
+      memoryMode,
+      autoCleanup,
+      defaultFont,
+      textCase,
+      confidenceThreshold,
+      providerConfigs: { ...providerConfigs, [service]: preset },
+      glossary: glossaryItems,
     };
+  };
 
+  const handleSave = () => {
+    const currentDraft = getDraft();
+    setSaveStatus("saving");
+    setLang(currentDraft.appLanguage);
     setTimeout(() => {
-      const updated: SettingsDraft = {
-        service,
-        apiKey: apiKey.trim(),
-        modelId: modelId.trim(),
-        endpointUrl: endpointUrl.trim(),
-        customPrompt: customPrompt.trim(),
-        promptMode,
-        processingDevice,
-        appLanguage,
-        memoryMode,
-        autoCleanup,
-        defaultFont,
-        textCase,
-        confidenceThreshold,
-        providerConfigs: finalConfigs,
-        glossary: glossaryItems,
-      };
-      onSaveSettings(updated);
+      onSaveSettings(currentDraft);
       setSaveStatus("success");
       setTimeout(() => {
         onClose(true);
@@ -418,42 +413,40 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
         toast.success(t.settings.toastUnloadSuccess);
       }
     } catch {
-      toast.error("Failed to connect to backend server.");
+      toast.error(t.settings.serverOfflineError);
     } finally {
       setIsUnloading(false);
     }
   };
 
   const handleAttemptClose = () => {
-    const currentDraft: SettingsDraft = {
-      service,
-      apiKey: apiKey.trim(),
-      modelId: modelId.trim(),
-      endpointUrl: endpointUrl.trim(),
-      customPrompt: customPrompt.trim(),
-      promptMode,
-      processingDevice,
-      appLanguage,
-      memoryMode,
-      autoCleanup,
-      defaultFont,
-      textCase,
-      confidenceThreshold,
-    };
-
+    const currentDraft = getDraft();
+    const original = originalRef.current;
+    const originalGlossary = original.glossary ?? {};
+    const glossaryChanged = Object.keys(glossaryItems).length !== Object.keys(originalGlossary).length
+      || Object.entries(glossaryItems).some(([term, translation]) => originalGlossary[term] !== translation);
+    const presetsChanged = Object.entries(currentDraft.providerConfigs ?? {}).some(([provider, preset]) => {
+      if (provider === currentDraft.service) return false;
+      const saved = original.providerConfigs?.[provider];
+      return preset.apiKey !== (saved?.apiKey ?? "")
+        || preset.modelId !== (saved?.modelId ?? "")
+        || preset.endpointUrl !== (saved?.endpointUrl ?? "");
+    });
     const hasChanges =
-      currentDraft.service !== originalRef.current.service ||
-      currentDraft.apiKey !== originalRef.current.apiKey ||
-      currentDraft.modelId !== originalRef.current.modelId ||
-      currentDraft.endpointUrl !== originalRef.current.endpointUrl ||
-      JSON.stringify(currentDraft.providerConfigs) !== JSON.stringify(originalRef.current.providerConfigs) ||
-      currentDraft.customPrompt !== originalRef.current.customPrompt ||
-      currentDraft.promptMode !== originalRef.current.promptMode ||
-      currentDraft.processingDevice !== originalRef.current.processingDevice ||
-      currentDraft.appLanguage !== originalRef.current.appLanguage ||
-      currentDraft.memoryMode !== originalRef.current.memoryMode ||
-      currentDraft.autoCleanup !== (originalRef.current.autoCleanup ?? true) ||
-      currentDraft.confidenceThreshold !== originalRef.current.confidenceThreshold;
+      glossaryChanged || presetsChanged ||
+      currentDraft.service !== original.service ||
+      currentDraft.apiKey !== original.apiKey ||
+      currentDraft.modelId !== original.modelId ||
+      currentDraft.endpointUrl !== original.endpointUrl ||
+      currentDraft.customPrompt !== original.customPrompt ||
+      currentDraft.promptMode !== (original.promptMode ?? "v2_universal") ||
+      currentDraft.processingDevice !== original.processingDevice ||
+      currentDraft.appLanguage !== original.appLanguage ||
+      currentDraft.memoryMode !== (original.memoryMode ?? "warm") ||
+      currentDraft.autoCleanup !== (original.autoCleanup ?? true) ||
+      currentDraft.defaultFont !== (original.defaultFont ?? "auto") ||
+      currentDraft.textCase !== (original.textCase ?? "uppercase") ||
+      currentDraft.confidenceThreshold !== (original.confidenceThreshold ?? 0.45);
 
     if (hasChanges && saveStatus !== "success") {
       onClose(false, currentDraft);
@@ -1314,7 +1307,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                             type="button"
                             onClick={() => handleRemoveGlossaryItem(orig)}
                             className="p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded transition-all cursor-pointer"
-                            title="Hapus Istilah"
+                            title={isEn ? "Delete term" : "Hapus istilah"}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>

@@ -24,7 +24,7 @@ export const ErrorCard: React.FC<ErrorCardProps> = ({
   onRetry,
   onCancel,
 }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
 
   return (
     <div className="w-full bg-[var(--error-bg)] border border-[var(--error)]/30 rounded-[14px] p-5 shadow-sm space-y-4">
@@ -37,7 +37,9 @@ export const ErrorCard: React.FC<ErrorCardProps> = ({
             {t.process.errorTitle}
           </h3>
           <p className="text-[13px] text-[var(--fg)] leading-relaxed">
-            {customMessage || "An error occurred during translation. Make sure the backend server is running."}
+            {customMessage || (lang === "en"
+              ? "An error occurred during translation. Make sure the backend server is running."
+              : "Terjadi kesalahan saat menerjemahkan. Pastikan backend sedang berjalan.")}
           </p>
         </div>
       </div>

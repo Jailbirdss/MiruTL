@@ -479,7 +479,8 @@ async def translate_image_stream(
     auto_cleanup: bool = Form(True),
 ):
     if not TRANSLATION_LOCK.acquire(blocking=False):
-        raise HTTPException(409, "Backend masih memproses halaman. Coba lagi setelah selesai.")
+        raise HTTPException(409, "The backend is still processing a page. Try again when it finishes."
+                            if app_lang == "en" else "Backend masih memproses halaman. Coba lagi setelah selesai.")
     input_path = None
     try:
         job = None
@@ -535,7 +536,8 @@ async def translate_image_stream(
                 events.put({"type": "progress", "stage": stage, "status": status, "message": message})
 
         def run_worker():
-            event = {"type": "error", "error": "Proses terjemahan berhenti.", "stage": stage}
+            is_en = app_lang == "en"
+            event = {"type": "error", "error": "Translation stopped." if is_en else "Proses terjemahan berhenti.", "stage": stage}
             try:
                 started = time.monotonic()
                 data = run_pipeline(
@@ -585,14 +587,16 @@ async def translate_image_stream(
                         cleanup_page_cache(Path(output).parent, input_path.stem)
                 event = {"type": "result", "result": result}
             except InterruptedError:
-                event = {"type": "cancelled", "message": "Proses dibatalkan."}
+                event = {"type": "cancelled", "message": "Translation cancelled." if is_en else "Proses dibatalkan."}
             except TranslationError as error:
                 message = str(error)
                 kind = "apiKeyError" if message.startswith(("HTTP 401:", "HTTP 403:", "Isi API key")) else "generic"
-                event = {"type": "error", "error": message, "kind": kind, "stage": stage}
+                event = {"type": "error", "error": error.localized(app_lang), "kind": kind, "stage": stage}
             except Exception:
                 logger.exception("Translation pipeline failed at stage %s", stage)
-                event = {"type": "error", "error": "Pemrosesan halaman gagal. Periksa gambar atau coba ulang.", "stage": stage}
+                event = {"type": "error", "stage": stage,
+                         "error": "Could not process the page. Check the image or try again." if is_en
+                         else "Pemrosesan halaman gagal. Periksa gambar atau coba ulang."}
             finally:
                 try:
                     if event["type"] != "result":
@@ -902,6 +906,7 @@ class TestKeyRequest(BaseModel):
     api_key: str
     model_id: Optional[str] = ""
     endpoint_url: Optional[str] = ""
+    app_lang: str = "id"
 
 @app.post("/api/test-key")
 def api_test_key(req: TestKeyRequest):
@@ -913,8 +918,9 @@ def api_test_key(req: TestKeyRequest):
         )
         translator.translate_batch(["Hello."], source_lang="en", target_lang="id")
     except TranslationError as error:
-        return {"status": "error", "message": str(error)}
-    return {"status": "success", "message": "Model berhasil menerjemahkan contoh."}
+        return {"status": "error", "message": error.localized(req.app_lang)}
+    return {"status": "success", "message": "The model translated the sample." if req.app_lang == "en"
+            else "Model berhasil menerjemahkan contoh."}
 
 
 if __name__ == "__main__":

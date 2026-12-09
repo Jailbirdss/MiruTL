@@ -1,22 +1,37 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { useTheme } from "next-themes";
 import { useI18n } from "@/lib/i18n";
 import { studioRequest } from "@/lib/studio-jobs";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { HomePager } from "./home-pager";
 import { UpdateDialog } from "./update-dialog";
+import type { UpdateProgress } from "./update-progress";
 import { ArrowRight, ArrowUpRight, Download, NotebookText, RefreshCw } from "lucide-react";
 
 const RELEASES = "https://github.com/Jailbirdss/MiruTL/releases";
-const APP_VERSION = process.env.NEXT_PUBLIC_MIRUTL_VERSION || "0.1.6";
+const APP_VERSION = process.env.NEXT_PUBLIC_MIRUTL_VERSION || "0.1.7";
 const AUTO_INSTALL = "mirutl_auto_install";
 const UPDATE_INTERVAL_MS = 15 * 60 * 1000;
 const announcedVersions = new Set<string>();
 const markUpdateShown = (version: string) => { announcedVersions.add(version); };
 
 const NOTES = [
+  {
+    version: "0.1.7",
+    en: [
+      "See live download progress and installation stages in MiruTL's update window.",
+      "Notifications and provider errors follow the selected interface language.",
+      "Custom glossaries start empty and existing saved terms are preserved.",
+    ],
+    id: [
+      "Lihat progres unduhan dan tahap pemasangan di jendela pembaruan MiruTL.",
+      "Notifikasi dan pesan kesalahan provider mengikuti bahasa antarmuka.",
+      "Glosarium kustom mulai kosong dan istilah yang sudah tersimpan tetap tersedia.",
+    ],
+  },
   {
     version: "0.1.6",
     en: [
@@ -107,6 +122,7 @@ async function checkGitHubRelease() {
 export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean; onInstalling: (value: boolean) => void}) {
   const { lang } = useI18n();
   const isEn = lang === "en";
+  const { resolvedTheme } = useTheme();
   const [{ index, direction }, setPage] = useState({ index: 0, direction: 1 });
   const reducedMotion = useReducedMotion();
   const [signed, setSigned] = useState(false);
@@ -116,6 +132,7 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
   const [status, setStatus] = useState<"idle" | "checking" | "current" | "available" | "installing" | "error" | "busy">("idle");
   const automaticAttempt = useRef<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
   const checking = useRef(false);
   const installing = useRef(false);
   const mounted = useRef(false);
@@ -154,6 +171,7 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
         setPage({ index: 0, direction: -1 });
       }
       previousAvailable.current = version;
+      setUpdateProgress(null);
       setAvailable(version);
       setInstallable(canInstall);
       if (!version) setNotice(null);
@@ -183,22 +201,33 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
     if (installing.current || checking.current) return;
     installing.current = true;
     onInstalling(true);
+    setNotice(version);
+    setUpdateProgress({ phase: "connecting" });
     setStatus("installing");
+    let handedOff = false;
     try {
       const response = await studioRequest("/api/translation-status", { signal: AbortSignal.timeout(3000) });
       if ((await response.json()).running) {
+        setUpdateProgress(null);
+        if (automatic) setNotice(null);
         setStatus("busy");
         return;
       }
       if (automatic) automaticAttempt.current = version;
-      await invoke("install_mirutl_update", { version });
-    } catch {
+      const progress = new Channel<UpdateProgress>();
+      progress.onmessage = (message) => setUpdateProgress(message);
+      await invoke("install_mirutl_update", { version, lang, theme: resolvedTheme ?? "light", progress });
+      handedOff = true;
+    } catch (error) {
       setStatus("error");
+      setUpdateProgress({ phase: "failed", detail: String(error) });
     } finally {
-      installing.current = false;
-      onInstalling(false);
+      if (!handedOff) {
+        installing.current = false;
+        onInstalling(false);
+      }
     }
-  }, [onInstalling]);
+  }, [lang, onInstalling, resolvedTheme]);
 
   useEffect(() => {
     if (installable && autoInstall && available && status === "available" && canInstall && automaticAttempt.current !== available) {
@@ -330,7 +359,8 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
           current={APP_VERSION} available={notice} releaseUrl={releaseUrl}
           installable={installable} canInstall={canInstall && status !== "checking"} installing={status === "installing"}
           statusMessage={status === "installing" || status === "error" || (!autoInstall && status === "busy") ? statuses[status] : autoInstall ? undefined : busyMessage}
-          onInstall={() => void install(notice)} onLater={() => setNotice(null)} onShown={markUpdateShown}
+          progress={updateProgress}
+          onInstall={() => void install(notice)} onLater={() => { setNotice(null); setUpdateProgress(null); }} onShown={markUpdateShown}
         />
       )}
     </section>
