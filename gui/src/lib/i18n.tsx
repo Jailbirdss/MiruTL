@@ -6,6 +6,7 @@
 
 import { useState, useEffect, createContext, useContext, type ReactNode } from "react";
 import React from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
 // ─── Indonesian Copy Deck ────────────────────────────────────────────────────
 const ID = {
@@ -485,25 +486,44 @@ const EN = {
 
 // ─── Type & Context ───────────────────────────────────────────────────────────
 export type Lang = "id" | "en";
+export type LanguagePreference = Lang | "system";
 export type CopyDeck = typeof ID;
+const LANGUAGE_KEY = "manga_translator_app_lang";
 
-const I18nContext = createContext<{ t: CopyDeck; lang: Lang; setLang: (l: Lang) => void }>({
-  t: ID,
-  lang: "id",
+export function languagePreference(value: string | null): LanguagePreference {
+  return value === "id" || value === "en" ? value : "system";
+}
+
+const I18nContext = createContext<{ t: CopyDeck; lang: Lang; setLang: (l: LanguagePreference) => void }>({
+  t: EN as unknown as CopyDeck,
+  lang: "en",
   setLang: () => {},
 });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>("id");
+  const [preference, setPreference] = useState<LanguagePreference>("system");
+  const [systemLanguage, setSystemLanguage] = useState<Lang>("en");
+  const lang = preference === "system" ? systemLanguage : preference;
 
   useEffect(() => {
-    const saved = localStorage.getItem("manga_translator_app_lang") as Lang | null;
-    if (saved === "en" || saved === "id") setLangState(saved);
+    let active = true;
+    async function resolveLanguage() {
+      const native = isTauri() ? await invoke<Lang | null>("device_ui_language").catch(() => null) : null;
+      const system = native ?? (navigator.language.toLowerCase().split("-")[0] === "id" ? "id" : "en");
+      if (active) {
+        setSystemLanguage(system);
+        setPreference(languagePreference(localStorage.getItem(LANGUAGE_KEY)));
+      }
+    }
+    void resolveLanguage();
+    return () => { active = false; };
   }, []);
 
-  const setLang = (l: Lang) => {
-    setLangState(l);
-    localStorage.setItem("manga_translator_app_lang", l);
+  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+
+  const setLang = (preference: LanguagePreference) => {
+    setPreference(preference);
+    localStorage.setItem(LANGUAGE_KEY, preference);
   };
 
   const t = lang === "en" ? (EN as unknown as CopyDeck) : ID;

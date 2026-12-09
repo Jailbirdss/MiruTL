@@ -51,6 +51,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSettings }) => {
           <button
             type="button"
             onClick={() => onOpenSettings("services")}
+            data-tour-anchor="settings"
             className="w-9 h-9 rounded-[8px] bg-[var(--surface-muted)] hover:bg-[var(--accent-50)] text-[var(--fg-muted)] hover:text-[var(--fg)] transition-all flex items-center justify-center border border-[var(--border)]"
             aria-label={t.header.tooltipSettings}
             title={t.header.tooltipSettings}

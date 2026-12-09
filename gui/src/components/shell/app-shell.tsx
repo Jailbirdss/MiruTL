@@ -8,8 +8,10 @@ import { COPY } from "@/lib/copy";
 import { toast } from "sonner";
 import { ApiKeyGuide } from "./api-key-guide";
 import { loadApiSettings } from "@/lib/api-settings";
+import { WorkspaceTour } from "./workspace-tour";
 
 const GUIDE_SEEN = "mirutl_illustrated_api_guide_seen";
+const TOUR_SEEN = "mirutl_workspace_tour_seen";
 
 export type ScreenState = "home" | "process" | "result";
 
@@ -34,13 +36,23 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [initialSettingsTab, setInitialSettingsTab] = useState<"services" | "appearance" | "device" | "about">("services");
   const [reopenDraft, setReopenDraft] = useState<SettingsDraft | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
 
   useEffect(() => {
-    const { providerConfigs } = loadApiSettings(localStorage);
-    if (!localStorage.getItem(GUIDE_SEEN) && !Object.values(providerConfigs).some(({ apiKey }) => apiKey.trim())) {
-      setGuideOpen(true);
-    }
+    const timer = window.setTimeout(() => {
+      const { providerConfigs } = loadApiSettings(localStorage);
+      if (!localStorage.getItem(TOUR_SEEN) && !localStorage.getItem(GUIDE_SEEN)
+        && !Object.values(providerConfigs).some(({ apiKey, endpointUrl }) => apiKey.trim() || endpointUrl.trim())) {
+        setTourOpen(true);
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, []);
+
+  const closeTour = () => {
+    localStorage.setItem(TOUR_SEEN, "1");
+    setTourOpen(false);
+  };
 
   const handleOpenSettings = (tab: "services" | "appearance" | "device" | "about" = "services") => {
     setInitialSettingsTab(tab);
@@ -91,6 +103,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         reopenDraft={reopenDraft}
         initialTab={initialSettingsTab}
         onOpenApiGuide={() => setGuideOpen(true)}
+        onOpenWorkspaceTour={currentScreen === "home" ? () => setTourOpen(true) : undefined}
         onCacheCleared={onCacheCleared}
         isProcessing={currentScreen === "process"}
       />
@@ -110,6 +123,12 @@ export const AppShell: React.FC<AppShellProps> = ({
           </motion.div>
         </AnimatePresence>
       </div>
+      {currentScreen === "home" && tourOpen && !guideOpen && !isSettingsOpen && (
+        <WorkspaceTour onClose={closeTour} onApiGuide={() => {
+          closeTour();
+          setGuideOpen(true);
+        }} />
+      )}
     </div>
   );
 };

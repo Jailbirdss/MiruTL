@@ -244,16 +244,31 @@ async fn install_mirutl_update(app: AppHandle, version: String) -> Result<(), St
     Ok(())
 }
 
+#[tauri::command]
+fn device_ui_language() -> Option<&'static str> {
+    #[cfg(windows)]
+    {
+        // The low ten bits of a LANGID contain the Windows primary language ID.
+        let language = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() } & 0x03ff;
+        Some(if language == 0x21 { "id" } else { "en" })
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 fn main() {
     let builder = tauri::Builder::default();
     #[cfg(windows)]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        device_ui_language,
         updater_ready,
         check_mirutl_update,
         install_mirutl_update
     ]);
     #[cfg(not(windows))]
-    let builder = builder.invoke_handler(tauri::generate_handler![updater_ready]);
+    let builder = builder.invoke_handler(tauri::generate_handler![updater_ready, device_ui_language]);
 
     builder
         .setup(|app| {

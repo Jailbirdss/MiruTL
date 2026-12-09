@@ -79,21 +79,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* Form Container */}
         <fieldset disabled={updating || isPreparing} className="w-full min-w-0 space-y-6">
           {/* Dropzone (Supports Bulk Upload) */}
-          <ImageDropzone
-            files={files}
-            onFilesSelect={onFilesSelect}
-            onFilesSet={onFilesSet}
-            onFileRemove={onFileRemove}
-            onClearAll={onClearAllFiles}
-          />
+          <div data-tour-anchor="import">
+            <ImageDropzone
+              files={files}
+              onFilesSelect={onFilesSelect}
+              onFilesSet={onFilesSet}
+              onFileRemove={onFileRemove}
+              onClearAll={onClearAllFiles}
+            />
+          </div>
 
           {/* Language Pair */}
-          <LanguagePair
-            srcLang={srcLang}
-            tgtLang={tgtLang}
-            onChangeSrc={onChangeSrc}
-            onChangeTgt={onChangeTgt}
-          />
+          <div data-tour-anchor="languages">
+            <LanguagePair
+              srcLang={srcLang}
+              tgtLang={tgtLang}
+              onChangeSrc={onChangeSrc}
+              onChangeTgt={onChangeTgt}
+            />
+          </div>
 
           {/* Advanced Font Options */}
           <AdvancedOptions
@@ -105,6 +109,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <div className="w-full pt-2 flex flex-col items-center">
             <button
               type="button"
+              data-tour-anchor="translate"
               onClick={onSubmit}
               disabled={isSubmitDisabled}
               className={`w-full h-12 rounded-[10px] text-[14px] font-bold transition-all flex items-center justify-center space-x-2 cursor-pointer ${

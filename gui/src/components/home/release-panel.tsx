@@ -6,13 +6,22 @@ import { useI18n } from "@/lib/i18n";
 import { studioRequest } from "@/lib/studio-jobs";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { HomePager } from "./home-pager";
-import { ArrowUpRight, NotebookText, RefreshCw } from "lucide-react";
+import { UpdateDialog } from "./update-dialog";
+import { ArrowRight, ArrowUpRight, Download, NotebookText, RefreshCw } from "lucide-react";
 
 const RELEASES = "https://github.com/Jailbirdss/MiruTL/releases";
-const APP_VERSION = process.env.NEXT_PUBLIC_MIRUTL_VERSION || "0.1.4";
+const APP_VERSION = process.env.NEXT_PUBLIC_MIRUTL_VERSION || "0.1.5";
 const AUTO_INSTALL = "mirutl_auto_install";
+const UPDATE_INTERVAL_MS = 15 * 60 * 1000;
+const announcedVersions = new Set<string>();
+const markUpdateShown = (version: string) => { announcedVersions.add(version); };
 
 const NOTES = [
+  {
+    version: "0.1.5",
+    en: ["Get a notification when a new version is available and choose when to install it.", "Follow the first-run Studio tour to find the import, language, and translation controls.", "The interface follows your device language by default."],
+    id: ["Lihat pemberitahuan saat versi baru tersedia dan pilih kapan ingin memasangnya.", "Ikuti tur Studio untuk menemukan pilihan impor, bahasa, dan terjemahan.", "Bahasa tampilan mengikuti perangkat secara otomatis."],
+  },
   {
     version: "0.1.4",
     en: [
@@ -87,47 +96,79 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
   const isEn = lang === "en";
   const [{ index, direction }, setPage] = useState({ index: 0, direction: 1 });
   const reducedMotion = useReducedMotion();
-  const showPage = (next: number) => {
-    if (next < 0 || next >= NOTES.length || next === index) return;
-    setPage({ index: next, direction: next > index ? 1 : -1 });
-  };
   const [signed, setSigned] = useState(false);
   const [autoInstall, setAutoInstall] = useState(false);
   const [available, setAvailable] = useState<string | null>(null);
   const [installable, setInstallable] = useState(false);
   const [status, setStatus] = useState<"idle" | "checking" | "current" | "available" | "installing" | "error" | "busy">("idle");
   const automaticAttempt = useRef<string | null>(null);
-  const checkedOnMount = useRef(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const checking = useRef(false);
+  const installing = useRef(false);
+  const mounted = useRef(false);
+  const previousAvailable = useRef<string | null>(null);
+  const notes = available && !NOTES.some((note) => note.version === available)
+    ? [{
+        version: available,
+        en: ["A newer release is ready. Open GitHub for the full changelog."],
+        id: ["Rilis yang lebih baru sudah tersedia. Buka GitHub untuk membaca catatan lengkapnya."],
+      }, ...NOTES]
+    : NOTES;
+  const pageIndex = Math.min(index, notes.length - 1);
+  const releaseUrl = available ? RELEASES + "/tag/v" + encodeURIComponent(available) : RELEASES;
+  const showPage = (next: number) => {
+    if (next < 0 || next >= notes.length || next === pageIndex) return;
+    setPage({ index: next, direction: next > pageIndex ? 1 : -1 });
+  };
 
-  const checkUpdate = useCallback(async () => {
+  const checkUpdate = useCallback(async (manual = false) => {
+    if (checking.current || installing.current) return;
+    checking.current = true;
     setStatus("checking");
-    setAvailable(null);
-    setInstallable(false);
     try {
       const ready = isTauri() && await invoke<boolean>("updater_ready");
+      const checkPublicRelease = async () => ({ version: await checkGitHubRelease(), canInstall: false });
+      const { version: resultVersion, canInstall } = ready
+        ? await invoke<string | null>("check_mirutl_update")
+            .then((version) => ({ version, canInstall: Boolean(version) }))
+            .catch(checkPublicRelease)
+        : await checkPublicRelease();
+      if (!mounted.current) return;
       setSigned(ready);
-      if (ready) setAutoInstall(localStorage.getItem(AUTO_INSTALL) === "true");
-      const version = ready
-        ? await invoke<string | null>("check_mirutl_update").then((version) => {
-            setInstallable(Boolean(version));
-            return version;
-          }).catch(checkGitHubRelease)
-        : await checkGitHubRelease();
+      setAutoInstall(ready && localStorage.getItem(AUTO_INSTALL) === "true");
+      const version = resultVersion?.replace(/^v/i, "") ?? null;
+      if (version && version !== previousAvailable.current) {
+        setPage({ index: 0, direction: -1 });
+      }
+      previousAvailable.current = version;
       setAvailable(version);
+      setInstallable(canInstall);
+      if (!version) setNotice(null);
+      else if (manual || !announcedVersions.has(version)) {
+        setNotice(version);
+      }
       setStatus(version ? "available" : "current");
     } catch {
-      setStatus("error");
+      if (mounted.current) setStatus("error");
+    } finally {
+      checking.current = false;
     }
   }, []);
 
   useEffect(() => {
-    if (isTauri() && !checkedOnMount.current) {
-      checkedOnMount.current = true;
-      queueMicrotask(() => void checkUpdate());
-    }
+    mounted.current = true;
+    const initial = isTauri() ? window.setTimeout(() => void checkUpdate(), 0) : undefined;
+    const periodic = isTauri() ? window.setInterval(() => void checkUpdate(), UPDATE_INTERVAL_MS) : undefined;
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(initial);
+      window.clearInterval(periodic);
+    };
   }, [checkUpdate]);
 
   const install = useCallback(async (version: string) => {
+    if (installing.current || checking.current) return;
+    installing.current = true;
     onInstalling(true);
     setStatus("installing");
     try {
@@ -140,6 +181,7 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
     } catch {
       setStatus("error");
     } finally {
+      installing.current = false;
       onInstalling(false);
     }
   }, [onInstalling]);
@@ -155,13 +197,16 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
     idle: "",
     checking: isEn ? "Checking GitHub Releases…" : "Memeriksa GitHub Releases…",
     current: isEn ? "You’re on the latest version." : "Versi terpasang sudah terbaru.",
-    available: isEn ? `Update ${available} is available.` : `Pembaruan ${available} tersedia.`,
+    available: "",
     installing: isEn ? "Downloading and verifying the installer…" : "Mengunduh dan memverifikasi installer…",
     error: isEn ? "Update check or installation failed." : "Pemeriksaan atau pemasangan pembaruan gagal.",
     busy: isEn ? "The backend is still translating. Check again when it finishes." : "Backend masih menerjemahkan. Periksa lagi setelah selesai.",
   };
 
-  const selected = NOTES[index];
+  const selected = notes[pageIndex];
+  const busyMessage = installable && !canInstall
+    ? (isEn ? "Finish or clear the current job before installing." : "Selesaikan pekerjaan atau kosongkan antrean sebelum memasang.")
+    : undefined;
   const heading = isEn ? "Release notes" : "Catatan versi";
 
   return (
@@ -190,7 +235,12 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
             }}
             aria-live="polite"
           >
-            <h3 className="mb-2 text-sm font-semibold">v{selected.version}</h3>
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold">v{selected.version}</h3>
+              {available === selected.version && (
+                <span className="rounded-md bg-[var(--accent-50)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-600)]">{isEn ? "NEW" : "BARU"}</span>
+              )}
+            </div>
             <ul className="studio-notes">
               {(isEn ? selected.en : selected.id).map((note) => <li key={note}>{note}</li>)}
             </ul>
@@ -198,22 +248,33 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
         </AnimatePresence>
       </div>
       <div className="mt-2">
-        <HomePager label={heading} index={index} count={NOTES.length} onChange={showPage} />
+        <HomePager label={heading} index={pageIndex} count={notes.length} onChange={showPage} />
       </div>
 
       <div className="mt-5 border-t border-[var(--border)] pt-3">
-        <div className="flex flex-wrap gap-x-3 gap-y-2">
-          <button type="button" onClick={() => void checkUpdate()} disabled={status === "checking" || status === "installing"}
+        {available && (
+          <div className="mb-3 rounded-xl border border-[var(--accent-300)] bg-[var(--accent-50)] p-3">
+            <p className="text-sm font-semibold">{isEn ? "Update to" : "Perbarui ke"} v{available}</p>
+            <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-[var(--fg-muted)]">
+              {isEn ? "Installed" : "Terpasang"} v{APP_VERSION} <ArrowRight className="size-3" aria-hidden="true" /> v{available}
+            </p>
+            {installable && (
+              <button type="button" disabled={!canInstall || status === "checking" || status === "installing"} onClick={() => void install(available)}
+                className="mt-2.5 inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-600)] px-2 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-500)] disabled:opacity-60">
+                <Download className="size-3.5 shrink-0" aria-hidden="true" />
+                {isEn ? "Install update" : "Pasang pembaruan"}
+              </button>
+            )}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <button type="button" onClick={() => void checkUpdate(true)} disabled={status === "checking" || status === "installing"}
             className="studio-text-button text-[var(--accent-600)]">
             <RefreshCw className="size-3.5" aria-hidden="true" />
             {isEn ? "Check for updates" : "Periksa pembaruan"}
           </button>
-          {installable && available && status === "available" && (
-            <button type="button" disabled={!canInstall} onClick={() => void install(available)} className="studio-text-button">
-              {isEn ? "Install update" : "Pasang pembaruan"}
-            </button>
-          )}
-          <a href={RELEASES} target="_blank" rel="noreferrer" className="studio-text-button">
+          <a href={releaseUrl} target="_blank" rel="noreferrer"
+            className="inline-flex items-center gap-1.5 text-xs text-[var(--fg-muted)] underline decoration-[var(--border-strong)] underline-offset-4 hover:text-[var(--fg)]">
             GitHub <ArrowUpRight className="size-3" aria-hidden="true" />
           </a>
         </div>
@@ -226,8 +287,16 @@ export function ReleasePanel({ canInstall, onInstalling }: {canInstall: boolean;
             {isEn ? "Install updates automatically when idle" : "Pasang pembaruan otomatis saat aplikasi idle"}
           </label>
         )}
-        {statuses[status] && <p role="status" className="mt-2 text-xs text-[var(--fg-muted)]">{statuses[status]}</p>}
+        {status !== "available" && statuses[status] && <p role="status" className="mt-2 text-xs text-[var(--fg-muted)]">{statuses[status]}</p>}
       </div>
+      {notice && notice === available && (
+        <UpdateDialog key={notice}
+          current={APP_VERSION} available={notice} releaseUrl={releaseUrl}
+          installable={installable} canInstall={canInstall && status !== "checking"} installing={status === "installing"}
+          statusMessage={status === "installing" || status === "error" || status === "busy" ? statuses[status] : busyMessage}
+          onInstall={() => void install(notice)} onLater={() => setNotice(null)} onShown={markUpdateShown}
+        />
+      )}
     </section>
   );
 }

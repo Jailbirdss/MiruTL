@@ -11,7 +11,7 @@ import type { ErrorType } from "@/components/process/error-card";
 import type { DeviceSpecs, SettingsDraft } from "@/components/shell/settings-sheet";
 import { Toaster, toast } from "sonner";
 import { COPY, FRIENDLY_LOG_MESSAGES } from "@/lib/copy";
-import { useI18n } from "@/lib/i18n";
+import { languagePreference, useI18n } from "@/lib/i18n";
 import { motion, AnimatePresence } from "framer-motion";
 import { loadApiSettings, saveApiSettings } from "@/lib/api-settings";
 import {
@@ -59,7 +59,7 @@ export default function Page() {
     customPrompt: "",
     promptMode: "v2_universal",
     processingDevice: "auto",
-    appLanguage: "id",
+    appLanguage: "system",
   });
 
   // Process Execution State
@@ -110,7 +110,7 @@ export default function Page() {
       customPrompt: savedCustomPrompt || "",
       promptMode: (savedPromptMode as any) || "v2_universal",
       processingDevice: savedDevice || "auto",
-      appLanguage: savedAppLang || "id",
+      appLanguage: languagePreference(savedAppLang),
       autoCleanup: localStorage.getItem("mirutl_auto_cleanup") !== "false",
       memoryMode: (savedMemoryMode as any) || "warm",
       defaultFont: savedDefaultFont || "auto",
@@ -127,7 +127,6 @@ export default function Page() {
     localStorage.setItem("manga_translator_custom_prompt", newSettings.customPrompt);
     localStorage.setItem("manga_translator_prompt_mode", newSettings.promptMode || "v2_universal");
     localStorage.setItem("manga_translator_device", newSettings.processingDevice);
-    localStorage.setItem("manga_translator_app_lang", newSettings.appLanguage);
     if (newSettings.memoryMode) {
       localStorage.setItem("manga_translator_memory_mode", newSettings.memoryMode);
     }
@@ -577,10 +576,10 @@ export default function Page() {
             idx === pageIdx ? { ...item, resultUrl: newUrl, bubbles: updatedBubbles } : item
           )
         );
-        toast.success(settingsDraft.appLanguage === "en" ? "New speech bubble added!" : "Balon percakapan baru berhasil ditambahkan!");
+        toast.success(lang === "en" ? "New speech bubble added!" : "Balon percakapan baru berhasil ditambahkan!");
       }
     } catch {
-      toast.error(settingsDraft.appLanguage === "en" ? "Failed to add bubble." : "Gagal menambahkan balon.");
+      toast.error(lang === "en" ? "Failed to add bubble." : "Gagal menambahkan balon.");
     } finally {
       setIsReRendering(false);
     }
@@ -625,10 +624,10 @@ export default function Page() {
             idx === pageIdx ? { ...item, resultUrl: newUrl, bubbles: updatedBubbles } : item
           )
         );
-        toast.success(settingsDraft.appLanguage === "en" ? "Speech bubble deleted!" : "Balon percakapan berhasil dihapus!");
+        toast.success(lang === "en" ? "Speech bubble deleted!" : "Balon percakapan berhasil dihapus!");
       }
     } catch {
-      toast.error(settingsDraft.appLanguage === "en" ? "Failed to delete bubble." : "Gagal menghapus balon.");
+      toast.error(lang === "en" ? "Failed to delete bubble." : "Gagal menghapus balon.");
     } finally {
       setIsReRendering(false);
     }
@@ -970,14 +969,14 @@ export default function Page() {
             >
               <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
                 <h3 className="text-[16px] font-bold text-[var(--fg)]">
-                  {settingsDraft.appLanguage === "en" ? "Process Console & Log Details" : "Konsol & Rincian Log Proses"}
+                  {lang === "en" ? "Process Console & Log Details" : "Konsol & Rincian Log Proses"}
                 </h3>
                 <button
                   type="button"
                   onClick={() => setIsLogModalOpen(false)}
                   className="px-3 py-1.5 rounded-[8px] bg-[var(--surface-muted)] text-[var(--fg-muted)] hover:text-[var(--fg)] text-[12px] font-semibold transition-all"
                 >
-                  {settingsDraft.appLanguage === "en" ? "Close" : "Tutup"}
+                  {lang === "en" ? "Close" : "Tutup"}
                 </button>
               </div>
 

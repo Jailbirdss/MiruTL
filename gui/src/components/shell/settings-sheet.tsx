@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import { useTheme } from "next-themes";
 import { motion, AnimatePresence } from "framer-motion";
-import { useI18n } from "@/lib/i18n";
+import { languagePreference, useI18n, type LanguagePreference } from "@/lib/i18n";
 import { CustomSelect, type SelectGroup, type SelectOption } from "@/components/ui/custom-select";
 import { duration, ease } from "@/lib/motion";
 import type { ProviderPreset } from "@/lib/api-settings";
@@ -58,7 +58,7 @@ export interface SettingsDraft {
   endpointUrl: string;
   customPrompt: string;
   processingDevice: string;
-  appLanguage: string;
+  appLanguage: LanguagePreference;
   memoryMode?: string;
   autoCleanup?: boolean;
   defaultFont?: string;
@@ -71,6 +71,7 @@ export interface SettingsDraft {
 
 interface SettingsSheetProps {
   onOpenApiGuide: () => void;
+  onOpenWorkspaceTour?: () => void;
   onCacheCleared: () => void;
   isProcessing: boolean;
   isOpen: boolean;
@@ -84,6 +85,7 @@ interface SettingsSheetProps {
 
 export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   onOpenApiGuide,
+  onOpenWorkspaceTour,
   onCacheCleared,
   isProcessing,
   isOpen,
@@ -112,7 +114,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   const [customPrompt, setCustomPrompt] = useState(initialSettings.customPrompt || "");
   const [promptMode, setPromptMode] = useState<"v2_universal" | "v1_legacy" | "custom">(initialSettings.promptMode || "v2_universal");
   const [processingDevice, setProcessingDevice] = useState(initialSettings.processingDevice || "auto");
-  const [appLanguage, setAppLanguage] = useState(initialSettings.appLanguage || "id");
+  const [appLanguage, setAppLanguage] = useState(initialSettings.appLanguage);
   const [memoryMode, setMemoryMode] = useState(initialSettings.memoryMode || "warm");
   const [defaultFont, setDefaultFont] = useState(initialSettings.defaultFont || "auto");
   const [textCase, setTextCase] = useState(initialSettings.textCase || "uppercase");
@@ -277,7 +279,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
       setCustomPrompt(source.customPrompt || "");
       setPromptMode(source.promptMode || "v2_universal");
       setProcessingDevice(source.processingDevice || "auto");
-      setAppLanguage(source.appLanguage || "id");
+      setAppLanguage(source.appLanguage);
       setMemoryMode(source.memoryMode || "warm");
       setDefaultFont(source.defaultFont || "auto");
       setTextCase(source.textCase || "uppercase");
@@ -375,13 +377,12 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   };
 
   const handleAppLanguageChange = (newLang: string) => {
-    setAppLanguage(newLang);
-    setLang(newLang as "id" | "en");
+    setAppLanguage(languagePreference(newLang));
   };
 
   const handleSave = () => {
     setSaveStatus("saving");
-    setLang(appLanguage as "id" | "en");
+    setLang(appLanguage);
 
     const finalConfigs = {
       ...providerConfigs,
@@ -510,6 +511,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
   ];
 
   const languageAppOptions = [
+    { value: "system", label: isEn ? "Follow device language" : "Ikuti bahasa perangkat" },
     { value: "id", label: t.settings.appLangOptions.id },
     { value: "en", label: t.settings.appLangOptions.en },
   ];
@@ -1335,6 +1337,12 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                     <p className="text-[13px] text-[var(--fg-muted)] leading-relaxed pt-1">
                       {t.settings.aboutDesc}
                     </p>
+                    {onOpenWorkspaceTour && (
+                      <button type="button" className="text-sm font-semibold text-[var(--accent-600)] hover:underline"
+                        onClick={() => { handleAttemptClose(); onOpenWorkspaceTour(); }}>
+                        {isEn ? "Replay Studio tour" : "Ulangi tur Studio"}
+                      </button>
+                    )}
                   </div>
 
                   <div className="space-y-2">
