@@ -66,59 +66,6 @@ Detection, OCR, inpainting, and typesetting run on your computer. When you selec
 
 For custom providers, enter the OpenAI-compatible API base ending in `/v1` or the full chat completions URL. Use the exact model ID supplied by your provider. MiruTL stores its local models and working files in `%LOCALAPPDATA%\com.mirutl.studio`.
 
-## Tech stack
-
-| Layer | Tools |
-| --- | --- |
-| **Windows desktop** | Tauri 2, Rust, WebView2, NSIS |
-| **Editor** | Next.js 16, React 19, TypeScript, Tailwind CSS 4, Framer Motion |
-| **Local API** | Python 3.12, FastAPI, Uvicorn |
-| **Vision** | PyTorch, Transformers, RT-DETR, Manga OCR, EasyOCR, PaddleOCR |
-| **Image processing** | LaMa, OpenCV, Pillow |
-
-## Run from source
-
-Install Python 3.12 and Node.js 20.9 or later. Run these commands from PowerShell.
-
-```powershell
-git clone https://github.com/Jailbirdss/MiruTL.git
-Set-Location MiruTL
-py -3.12 -m venv .venv
-.venv/Scripts/python.exe setup_env.py
-npm --prefix gui ci
-.venv/Scripts/python.exe run_gui.py
-```
-
-Add `--cpu` to `setup_env.py` to select CPU wheels. The development UI uses port 3005 and the local API binds to `127.0.0.1:8000`. Models may download on first use.
-
-### Build the Windows desktop app
-
-Install the Rust stable MSVC toolchain, C++ Build Tools with the Windows SDK, and WebView2. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
-
-From `gui`, use `npm run tauri -- dev` for desktop development or `npm run tauri -- build --no-bundle` for a standalone build that uses the checkout's `.venv`. Close any other MiruTL instance or server using port 8000 first.
-
-To build the signed NSIS release, use a Windows x64 release environment with the Python dependencies and all required model caches populated. The release configuration embeds the MiruTL Tauri updater public key. Use the matching private key for every update.
-
-```powershell
-.venv/Scripts/python.exe -m pip install --target gui/src-tauri/target/installer-payload/python/Lib/site-packages --no-deps --index-url https://download.pytorch.org/whl/cpu torch==2.6.0+cpu torchvision==0.21.0+cpu
-.venv/Scripts/python.exe -B gui/src-tauri/stage_installer.py
-Set-Location gui
-$signingDirectory = Join-Path $env:USERPROFILE '.tauri\mirutl'
-$encryptedPassword = Get-Content -LiteralPath (Join-Path $signingDirectory 'mirutl-password.dpapi') -Raw
-$env:TAURI_SIGNING_PRIVATE_KEY = Join-Path $signingDirectory 'mirutl.key'
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = (
-    [pscredential]::new('MiruTL signing', (ConvertTo-SecureString $encryptedPassword))
-).GetNetworkCredential().Password
-try {
-    npm.cmd run tauri -- build --target x86_64-pc-windows-msvc --config src-tauri/tauri.installer.conf.json
-} finally {
-    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY
-    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-}
-```
-
-The example reads the password protected by Windows DPAPI under the Windows account that created the file. Release automation can supply the same password and private key through its secret store. The installer and its `.sig` appear under `gui/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`. Upload them and a `latest.json` manifest that points to the published installer. [Tauri updater manifest format](https://v2.tauri.app/plugin/updater/#static-json-file)
-
 ## Support
 
 Share reproducible bugs and feature requests on [GitHub Issues](https://github.com/Jailbirdss/MiruTL/issues). You can support development by [starring MiruTL](https://github.com/Jailbirdss/MiruTL), or through [Saweria](https://saweria.co/mornyehusband) and [Trakteer](https://trakteer.id/crosselle).
