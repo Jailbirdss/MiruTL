@@ -18,7 +18,11 @@ import os
 import re
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
+from threading import Event
 
 import requests
 
@@ -119,15 +123,31 @@ class StubTranslator(TranslatorBase):
 # ----------------------------------------------------------
 
 class TranslationError(RuntimeError):
-    def __init__(self, message: str, english: str):
+    def __init__(self, message: str, english: str, *, retryable: bool = False, retry_after: float | None = None):
         super().__init__(message)
         self.english = english
+        self.retryable = retryable
+        self.retry_after = retry_after
 
     def localized(self, language: str | None) -> str:
         return self.english if language == "en" else str(self)
 
 
-def check_chat_status(status: int):
+def retry_delay(value: str | None) -> float | None:
+    if not value:
+        return None
+    if value.isascii() and value.isdecimal():
+        return min(int(value), 3600) if len(value) < 9 else 3600
+    try:
+        date = parsedate_to_datetime(value)
+        if date.tzinfo is None:
+            date = date.replace(tzinfo=timezone.utc)
+        return max(0.0, (date - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def check_chat_status(status: int, retry_after: str | None = None):
     if 200 <= status < 300:
         return
     if 300 <= status < 400:
@@ -142,7 +162,35 @@ def check_chat_status(status: int):
             429: ("Kuota atau batas laju provider tercapai. Coba lagi nanti atau pilih model lain.",
                   "The provider's quota or rate limit was reached. Try again later or choose another model."),
         }.get(status, ("Provider gagal memproses permintaan.", "The provider could not process the request."))
-    raise TranslationError(f"HTTP {status}: {message[0]}", f"HTTP {status}: {message[1]}")
+    raise TranslationError(
+        f"HTTP {status}: {message[0]}", f"HTTP {status}: {message[1]}",
+        retryable=status in (408, 429, 500, 502, 503, 504),
+        retry_after=retry_delay(retry_after),
+    )
+
+
+def post_translation(endpoint: str, provider: str, *, allow_redirects: bool = True, **options) -> requests.Response:
+    try:
+        response = requests.post(endpoint, timeout=35, allow_redirects=allow_redirects, **options)
+    except requests.RequestException as error:
+        raise TranslationError(
+            f"Tidak bisa menghubungi {provider}. Periksa koneksi dan URL API.",
+            f"Could not reach {provider}. Check your connection and the API URL.",
+            retryable=isinstance(error, (requests.ConnectionError, requests.Timeout))
+            and not isinstance(error, requests.exceptions.SSLError),
+        ) from None
+    if response.status_code == 429:
+        try:
+            details = response.json().get("error", {})
+            exhausted = any(details.get(field) in ("insufficient_quota", "billing_hard_limit_reached")
+                            for field in ("code", "type"))
+        except (ValueError, AttributeError):
+            exhausted = False
+        if exhausted:
+            raise TranslationError("HTTP 429: Kuota provider habis. Periksa akun atau pilih model lain.",
+                                   "HTTP 429: The provider's quota is exhausted. Check your account or choose another model.")
+    check_chat_status(response.status_code, response.headers.get("Retry-After"))
+    return response
 
 
 def custom_chat_endpoint(endpoint: str) -> str:
@@ -267,39 +315,26 @@ class OpenAICompatibleTranslator(TranslatorBase):
             "temperature": 0.1,
         }
 
-        for attempt in range(3):
+        response = post_translation(
+            self.endpoint, self._provider_name(), headers=headers, json=payload,
+            allow_redirects=not isinstance(self, CustomEndpointTranslator),
+        )
+        try:
+            raw_content = response.json()["choices"][0]["message"]["content"].strip()
+            if raw_content.startswith("```"):
+                raw_content = raw_content.split("```")[1].strip().removeprefix("json").strip()
             try:
-                response = requests.post(
-                    self.endpoint, headers=headers, json=payload, timeout=35,
-                    allow_redirects=not isinstance(self, CustomEndpointTranslator),
-                )
-            except requests.RequestException:
-                if attempt < 2:
-                    time.sleep(1.5)
-                    continue
-                raise TranslationError("Tidak bisa menghubungi provider. Periksa koneksi dan URL API.",
-                                       "Could not reach the provider. Check your connection and the API URL.") from None
-
-            if response.status_code == 429 and attempt < 2:
-                time.sleep((attempt + 1) * 2)
-                continue
-            check_chat_status(response.status_code)
-            try:
-                raw_content = response.json()["choices"][0]["message"]["content"].strip()
-                if raw_content.startswith("```"):
-                    raw_content = raw_content.split("```")[1].strip().removeprefix("json").strip()
-                try:
-                    result = json.loads(raw_content)
-                except json.JSONDecodeError:
-                    lines = [line.strip() for line in raw_content.splitlines() if line.strip()]
-                    numbered = [re.fullmatch(r"\[Bubble \d+/\d+\]:\s*(.*)", line) for line in lines]
-                    result = [match[1] for match in numbered if match] if all(numbered) else None
-            except (AttributeError, KeyError, IndexError, TypeError, ValueError):
-                result = None
-            if isinstance(result, list) and len(result) == len(texts) and all(isinstance(t, str) and t.strip() for t in result):
-                return result
-            raise TranslationError(f"Respons model tidak berisi {len(texts)} terjemahan yang valid. Coba model lain.",
-                                   f"The model did not return {len(texts)} valid translations. Try another model.")
+                result = json.loads(raw_content)
+            except json.JSONDecodeError:
+                lines = [line.strip() for line in raw_content.splitlines() if line.strip()]
+                numbered = [re.fullmatch(r"\[Bubble \d+/\d+\]:\s*(.*)", line) for line in lines]
+                result = [match[1] for match in numbered if match] if all(numbered) else None
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+            result = None
+        if isinstance(result, list) and len(result) == len(texts) and all(isinstance(t, str) and t.strip() for t in result):
+            return result
+        raise TranslationError(f"Respons model tidak berisi {len(texts)} terjemahan yang valid. Coba model lain.",
+                               f"The model did not return {len(texts)} valid translations. Try another model.")
 
 
 
@@ -485,7 +520,7 @@ class CustomEndpointTranslator(OpenAICompatibleTranslator):
         return {}
 
     def _provider_name(self) -> str:
-        return f"Custom ({self.endpoint[:40]}...)" if len(self.endpoint) > 40 else f"Custom ({self.endpoint})"
+        return "Custom Endpoint"
 
 
 # ----------------------------------------------------------
@@ -493,12 +528,7 @@ class CustomEndpointTranslator(OpenAICompatibleTranslator):
 # ----------------------------------------------------------
 
 def request_provider_translations(provider, endpoint, count, read_text, **request_options):
-    try:
-        response = requests.post(endpoint, timeout=35, **request_options)
-    except requests.RequestException:
-        raise TranslationError(f"Tidak bisa menghubungi {provider}. Periksa koneksi.",
-                               f"Could not reach {provider}. Check your connection.") from None
-    check_chat_status(response.status_code)
+    response = post_translation(endpoint, provider, **request_options)
     try:
         content = read_text(response.json()).strip()
         if content.startswith("```"):
@@ -570,6 +600,9 @@ def run_translation(
     glossary_path: str | None = None,
     prompt_mode: str = "v2_universal",
     custom_prompt: str | None = None,
+    *,
+    cancel_event: Event | None = None,
+    on_retry: Callable[[int, int, float, TranslationError], None] | None = None,
 ) -> list[TranslationResult]:
     if translator is None:
         translator = get_translator()
@@ -590,9 +623,33 @@ def run_translation(
     if custom_prompt:
         kwargs["custom_prompt"] = custom_prompt
 
-    translated_texts = translator.translate_batch(
-        texts, source_lang, target_lang, **kwargs
-    )
+    max_attempts = 3
+    for attempt in range(1, max_attempts + 1):
+        if cancel_event and cancel_event.is_set():
+            raise InterruptedError()
+        try:
+            translated_texts = translator.translate_batch(texts, source_lang, target_lang, **kwargs)
+            break
+        except TranslationError as error:
+            if cancel_event and cancel_event.is_set():
+                raise InterruptedError() from None
+            if attempt == max_attempts and error.retryable:
+                raise TranslationError(
+                    f"{error} Terjemahan gagal setelah {attempt} percobaan.",
+                    f"{error.english} Translation failed after {attempt} attempts.",
+                ) from error
+            delay = max(2 ** attempt, error.retry_after or 0)
+            if not error.retryable or delay > 30:
+                raise
+            if on_retry:
+                on_retry(attempt + 1, max_attempts, delay, error)
+            if cancel_event:
+                if cancel_event.wait(delay):
+                    raise InterruptedError() from None
+            else:
+                time.sleep(delay)
+            if on_retry:
+                on_retry(attempt + 1, max_attempts, 0, error)
 
     results = []
     for ocr, translated in zip(ocr_results, translated_texts):

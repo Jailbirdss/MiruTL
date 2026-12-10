@@ -228,6 +228,17 @@ def run_pipeline(
         print("--- Step 3: Translate ---")
         t3 = time.time()
         translator = translator_factory()
+
+        def report_retry(attempt, total, delay, error):
+            if delay:
+                reason = error.localized(app_lang)
+                message = (f"Attempt {attempt}/{total} starts in {delay:g}s. {reason}" if is_en else
+                           f"Percobaan {attempt}/{total} dimulai dalam {delay:g} detik. {reason}")
+            else:
+                message = (f"Attempt {attempt}/{total} is translating the page." if is_en else
+                           f"Percobaan {attempt}/{total} sedang menerjemahkan halaman.")
+            notify(2, "in_progress", message)
+
         translation_results = run_translation(
             ocr_results,
             target_lang=tgt_lang,
@@ -235,6 +246,8 @@ def run_pipeline(
             glossary_path=glossary,
             prompt_mode=prompt_mode,
             custom_prompt=custom_prompt,
+            cancel_event=cancel_event,
+            on_retry=report_retry,
         )
         dt3 = time.time() - t3
 
