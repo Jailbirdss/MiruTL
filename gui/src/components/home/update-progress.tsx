@@ -6,11 +6,13 @@ import type { Lang } from "@/lib/i18n";
 const stages = {
   en: {
     connecting: ["Connecting to GitHub", "Checking the signed update before downloading."],
+    fallback: ["Preparing the full update", "The smaller package could not be used. Downloading the full installer instead."],
     downloading: ["Downloading update", "Keep MiruTL open while the installer downloads."],
     verifying: ["Verifying update", "Checking that the installer matches its Tauri signature."],
     preparing: ["Preparing to install", "MiruTL will reopen automatically after installation."],
     installing: ["Installing update", "MiruTL Setup is replacing the application files."],
     extracting: ["Extracting the backend", "The local translation runtime is being unpacked."],
+    extracting_app: ["Preparing application files", "The installed runtime and models are being reused."],
     models: ["Preparing OCR and inpainting models", "Existing models are checked before any missing files are downloaded."],
     finishing: ["Finishing installation", "MiruTL Setup is completing the update."],
     restarting: ["Opening MiruTL", "Starting the updated application."],
@@ -19,11 +21,13 @@ const stages = {
   },
   id: {
     connecting: ["Menghubungi GitHub", "Memeriksa pembaruan bertanda tangan sebelum mengunduh."],
+    fallback: ["Menyiapkan pembaruan lengkap", "Paket ringan tidak bisa dipakai. MiruTL akan mengunduh installer lengkap."],
     downloading: ["Mengunduh pembaruan", "Biarkan MiruTL terbuka selama installer diunduh."],
     verifying: ["Memverifikasi pembaruan", "Memeriksa kecocokan installer dengan tanda tangan Tauri."],
     preparing: ["Menyiapkan pemasangan", "MiruTL akan terbuka kembali setelah pemasangan selesai."],
     installing: ["Memasang pembaruan", "MiruTL Setup sedang mengganti file aplikasi."],
     extracting: ["Mengekstrak backend", "Runtime terjemahan lokal sedang diekstrak."],
+    extracting_app: ["Menyiapkan file aplikasi", "Runtime dan model yang sudah terpasang dipakai kembali."],
     models: ["Menyiapkan model OCR dan inpainting", "Model yang sudah ada diperiksa sebelum mengunduh file yang kurang."],
     finishing: ["Menyelesaikan pemasangan", "MiruTL Setup sedang menuntaskan pembaruan."],
     restarting: ["Membuka MiruTL", "Menjalankan aplikasi yang sudah diperbarui."],
@@ -43,8 +47,8 @@ export interface UpdateProgress {
 
 const track = ["downloading", "verifying", "installing", "restarting"] as const;
 const stepIndex: Record<UpdateProgress["phase"], number> = {
-  connecting: 0, downloading: 0, verifying: 1, preparing: 2, installing: 2,
-  extracting: 2, models: 2, finishing: 2, restarting: 3, complete: 4, failed: -1,
+  connecting: 0, fallback: 0, downloading: 0, verifying: 1, preparing: 2, installing: 2,
+  extracting: 2, extracting_app: 2, models: 2, finishing: 2, restarting: 3, complete: 4, failed: -1,
 };
 
 export function UpdateProgressCard({ lang, version, current, progress, onClose, onRetry }: {

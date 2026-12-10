@@ -12,13 +12,24 @@ import type { UpdateProgress } from "./update-progress";
 import { ArrowRight, ArrowUpRight, Download, NotebookText, RefreshCw } from "lucide-react";
 
 const RELEASES = "https://github.com/Jailbirdss/MiruTL/releases";
-const APP_VERSION = process.env.NEXT_PUBLIC_MIRUTL_VERSION || "0.1.8";
+const APP_VERSION = process.env.NEXT_PUBLIC_MIRUTL_VERSION || "0.1.9";
 const AUTO_INSTALL = "mirutl_auto_install";
 const UPDATE_INTERVAL_MS = 15 * 60 * 1000;
 const announcedVersions = new Set<string>();
 const markUpdateShown = (version: string) => { announcedVersions.add(version); };
 
 const NOTES = [
+  {
+    version: "0.1.9",
+    en: [
+      "Temporary provider errors are retried up to twice before the app asks you to retry the page manually.",
+      "When the installed runtime and models are compatible, MiruTL can download a smaller update and reuse them.",
+    ],
+    id: [
+      "Gangguan sementara pada provider dicoba ulang hingga dua kali sebelum halaman bisa dicoba ulang secara manual.",
+      "Jika runtime dan model yang terpasang cocok, MiruTL bisa mengunduh pembaruan yang lebih kecil dan memakai keduanya kembali.",
+    ],
+  },
   {
     version: "0.1.8",
     en: ["Support MiruTL through SociaBuzz from Indonesia or abroad. Find the link in the support banner and About."],

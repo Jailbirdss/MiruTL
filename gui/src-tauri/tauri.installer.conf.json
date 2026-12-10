@@ -15,6 +15,7 @@
   },
   "plugins": {
     "updater": {
+      "requireSignedVersion": true,
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlFRTIyQ0JDM0Y4MDgwMjMKUldRamdJQS92Q3ppbmxFVHh6Um5SVSt1aThiM1ZNVDlwUEpNRWNJN0ZwSUFEcngrNVZia1cwOE4K",
       "endpoints": ["https://github.com/Jailbirdss/MiruTL/releases/latest/download/latest.json"]
     }

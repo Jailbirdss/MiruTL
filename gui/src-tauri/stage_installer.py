@@ -144,11 +144,17 @@ def archive_payload():
     payload = target / "installer-payload"
     archive = target / "backend-payload.zip"
     partial = archive.with_suffix(".zip.tmp")
+    runtime_digest = hashlib.sha256(b"MiruTL Windows runtime v1\0")
     with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
         for path in sorted(payload.rglob("*")):
             entry = path.relative_to(payload)
             if entry.parts[0] != "models" and path.is_file():
+                if entry.parts[0] in {"python", "fonts", "installer"}:
+                    runtime_digest.update(entry.as_posix().encode("utf-8") + b"\0")
+                    with path.open("rb") as runtime_file:
+                        runtime_digest.update(hashlib.file_digest(runtime_file, "sha256").digest())
                 bundle.write(path, entry)
+        bundle.writestr("runtime-id.pending", runtime_digest.hexdigest())
     partial.replace(archive)
     print(f"Installer archive: {archive} ({archive.stat().st_size / 2**20:.0f} MiB)")
 

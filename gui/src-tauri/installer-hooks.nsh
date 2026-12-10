@@ -1,21 +1,12 @@
-!macro MIRUTL_UPDATE_STAGE PHASE
-  ReadEnvStr $R8 "MIRUTL_UPDATE_STATUS"
-  ${If} $R8 != ""
-    ClearErrors
-    FileOpen $R9 "$R8" w
-    ${IfNot} ${Errors}
-      FileWrite $R9 "${PHASE}"
-      FileClose $R9
-    ${EndIf}
-    ClearErrors
-  ${EndIf}
-!macroend
+!include "${__FILEDIR__}\update-status.nsh"
 
 !macro NSIS_HOOK_POSTINSTALL
   SetDetailsView show
   !insertmacro MIRUTL_UPDATE_STAGE "extracting"
   DetailPrint "Extracting the MiruTL backend..."
   CreateDirectory "$INSTDIR\backend"
+  Delete "$INSTDIR\backend\runtime-id.txt"
+  Delete "$INSTDIR\backend\runtime-id.pending"
   nsExec::ExecToLog '"$SYSDIR\tar.exe" -xf "$INSTDIR\backend-payload.zip" -C "$INSTDIR\backend"'
   Pop $0
   ${If} $0 != "0"
@@ -33,6 +24,14 @@
     SetErrorLevel 1
     Quit
   ${EndIf}
+  IfFileExists "$INSTDIR\backend\runtime-id.pending" 0 mirutl_runtime_marker_done
+  ClearErrors
+  Rename "$INSTDIR\backend\runtime-id.pending" "$INSTDIR\backend\runtime-id.txt"
+  ${If} ${Errors}
+    ClearErrors
+    DetailPrint "Runtime marker unavailable. Future updates will use the full installer."
+  ${EndIf}
+  mirutl_runtime_marker_done:
   !insertmacro MIRUTL_UPDATE_STAGE "finishing"
 !macroend
 

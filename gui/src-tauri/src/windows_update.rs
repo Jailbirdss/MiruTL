@@ -20,7 +20,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use minisign_verify::{PublicKey, Signature};
 use serde_json::{json, Value};
 use tauri::{ipc::Channel, AppHandle, Manager};
-use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
 use windows_sys::Win32::{
     Foundation::WAIT_OBJECT_0,
     System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
@@ -62,7 +62,7 @@ pub(crate) async fn install_mirutl_update(
     }
     let guard = UpdateGuard(&gate.0);
     let _ = progress.send(json!({ "phase": "connecting" }));
-    let update = app
+    let mut update = app
         .updater_builder()
         .timeout(Duration::from_secs(600))
         .build()
@@ -75,6 +75,107 @@ pub(crate) async fn install_mirutl_update(
             "The signed Windows installer is unavailable for this version.".to_owned()
         })?;
 
+    let full_url = update.download_url.clone();
+    let full_signature = update.signature.clone();
+    let runtime = installed_runtime_id(&app);
+    let use_app_only = choose_app_only(&mut update, runtime.as_deref());
+    let bytes = match download_package(&update, &progress).await {
+        Err(_) if use_app_only => {
+            let _ = progress.send(json!({ "phase": "fallback" }));
+            update.download_url = full_url;
+            update.signature = full_signature;
+            download_package(&update, &progress).await?
+        }
+        result => result?,
+    };
+
+    let _ = progress.send(json!({ "phase": "preparing" }));
+    let progress_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        prepare_helper(
+            &progress_app,
+            &update.version,
+            &update.signature,
+            &lang,
+            &theme,
+            bytes,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    std::mem::forget(guard);
+    app.exit(0);
+    Ok(())
+}
+
+fn choose_app_only(update: &mut Update, runtime: Option<&str>) -> bool {
+    let asset = &update.raw_json["app_only"]["windows-x86_64"];
+    let Some(runtime) = runtime else { return false };
+    if asset["runtime_id"].as_str() != Some(runtime) {
+        return false;
+    }
+    let Some(signature) = asset["signature"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+    else {
+        return false;
+    };
+    let Ok(url) = update
+        .download_url
+        .join(&format!("MiruTL-Studio_{}_x64-update.exe", update.version))
+    else {
+        return false;
+    };
+    if url.scheme() != "https" || asset["url"].as_str() != Some(url.as_str()) {
+        return false;
+    }
+    update.download_url = url;
+    update.signature = signature.to_owned();
+    true
+}
+
+fn installed_runtime_id(app: &AppHandle) -> Option<String> {
+    let payload = env::current_exe().ok()?.parent()?.join("backend");
+    let marker = fs::read_to_string(payload.join("runtime-id.txt")).ok()?;
+    let id = marker.trim();
+    if id.len() != 64
+        || !id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !payload.join("python/python.exe").is_file()
+        || !payload.join("python/python312.dll").is_file()
+        || !payload.join("python/Lib/site-packages").is_dir()
+        || !payload.join("fonts").is_dir()
+    {
+        return None;
+    }
+    let manifest: Value =
+        serde_json::from_reader(fs::File::open(payload.join("installer/models.json")).ok()?)
+            .ok()?;
+    let models = app.path().app_local_data_dir().ok()?.join("models");
+    let model_matches = |relative: &str, size: Option<u64>| -> bool {
+        let relative = Path::new(relative);
+        relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+            && fs::metadata(models.join(relative))
+                .is_ok_and(|file| file.is_file() && size.is_none_or(|size| size == file.len()))
+    };
+    for record in manifest["downloads"].as_array()? {
+        for file in record["files"].as_array()? {
+            if !model_matches(file["path"].as_str()?, Some(file["size"].as_u64()?)) {
+                return None;
+            }
+        }
+    }
+    for (reference, _) in manifest["refs"].as_object()? {
+        if !model_matches(reference, None) {
+            return None;
+        }
+    }
+    Some(id.to_owned())
+}
+
+async fn download_package(update: &Update, progress: &Channel<Value>) -> Result<Vec<u8>, String> {
     let mut received = 0_u64;
     let mut last_report = None;
     let bytes = update
@@ -101,24 +202,7 @@ pub(crate) async fn install_mirutl_update(
         return Err("The signed package is not a Windows executable.".into());
     }
 
-    let _ = progress.send(json!({ "phase": "preparing" }));
-    let progress_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        prepare_helper(
-            &progress_app,
-            &update.version,
-            &update.signature,
-            &lang,
-            &theme,
-            bytes,
-        )
-    })
-    .await
-    .map_err(|error| error.to_string())?
-    .map_err(|error| error.to_string())?;
-    std::mem::forget(guard);
-    app.exit(0);
-    Ok(())
+    Ok(bytes)
 }
 
 fn prepare_helper(
@@ -397,6 +481,13 @@ fn install_in_background(
         verifier.update(&buffer[..size]);
     }
     verifier.finalize()?;
+    let signed_version = signature
+        .trusted_comment()
+        .split('\t')
+        .find_map(|field| field.strip_prefix("version:"));
+    if signed_version.map(|value| value.trim_start_matches('v')) != Some(version) {
+        return Err("The package signature does not match the requested version.".into());
+    }
 
     let destination = installed
         .parent()
@@ -417,7 +508,9 @@ fn install_in_background(
         }
         if let Ok(contents) = fs::read_to_string(&progress_path) {
             let mut parts = contents.split_whitespace();
-            if let Some(phase @ ("extracting" | "models" | "finishing")) = parts.next() {
+            if let Some(phase @ ("extracting" | "extracting_app" | "models" | "finishing")) =
+                parts.next()
+            {
                 if contents != last_stage {
                     let model = parts.next().and_then(|value| value.parse::<usize>().ok());
                     let models = parts.next().and_then(|value| value.parse::<usize>().ok());
