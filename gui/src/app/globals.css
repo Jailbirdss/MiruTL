@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 :root {
-  --support-banner-height: 56px;
+  --support-banner-height: 92px;
   --app-header-height: calc(56px + var(--support-banner-height));
   /* Surface / background */
   --background: #F8F7FB;
@@ -40,6 +40,10 @@
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-xl: 20px;
+}
+
+@media (min-width: 64rem) {
+  :root { --support-banner-height: 56px; }
 }
 
 .dark {

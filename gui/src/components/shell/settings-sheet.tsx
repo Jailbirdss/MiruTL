@@ -1364,7 +1364,7 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                       <ExternalLink className="w-4 h-4 text-[var(--fg-subtle)]" />
                     </a>
 
-                    {donationLinks.map(({ label, href }) => (
+                    {donationLinks.map(({ label, href, region }) => (
                       <a
                         key={href}
                         href={href}
@@ -1376,7 +1376,10 @@ export const SettingsSheet: React.FC<SettingsSheetProps> = ({
                           <Heart className="w-4 h-4 text-[var(--accent-600)]" aria-hidden="true" />
                           <span>{isEn ? `Donate on ${label}` : `Donasi lewat ${label}`}</span>
                         </div>
-                        <ExternalLink className="w-4 h-4 text-[var(--fg-subtle)]" aria-hidden="true" />
+                        <span className="ms-2 flex items-center gap-2 text-right text-xs font-medium text-[var(--fg-muted)]">
+                          {t.header[region]}
+                          <ExternalLink className="size-4 shrink-0 text-[var(--fg-subtle)]" aria-hidden="true" />
+                        </span>
                       </a>
                     ))}
                   </div>

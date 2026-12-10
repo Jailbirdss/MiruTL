@@ -3,13 +3,13 @@
   <h1>MiruTL Studio</h1>
   <p><strong>Translate, retouch, and typeset comics on your PC.</strong></p>
   <p>
-    <a href="https://github.com/Jailbirdss/MiruTL/releases/tag/v0.1.3"><img alt="Windows x64 release" src="https://img.shields.io/badge/Windows_x64-v0.1.3-7356C6?style=for-the-badge"></a>
-    <a href="#tech-stack"><img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-1988A5?style=for-the-badge&logo=tauri&logoColor=white"></a>
-    <a href="#tech-stack"><img alt="Next.js 16" src="https://img.shields.io/badge/Next.js-16-171717?style=for-the-badge&logo=nextdotjs"></a>
-    <a href="#run-from-source"><img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-346D9E?style=for-the-badge&logo=python&logoColor=white"></a>
+    <a href="https://github.com/Jailbirdss/MiruTL/releases/latest"><img alt="Latest Windows x64 release" src="https://img.shields.io/github/v/release/Jailbirdss/MiruTL?label=Windows%20x64&amp;color=7356C6&amp;style=for-the-badge"></a>
+    <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-1988A5?style=for-the-badge&logo=tauri&logoColor=white">
+    <img alt="Next.js 16" src="https://img.shields.io/badge/Next.js-16-171717?style=for-the-badge&logo=nextdotjs">
+    <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-346D9E?style=for-the-badge&logo=python&logoColor=white">
     <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/License-MIT-4C956C?style=for-the-badge"></a>
   </p>
-  <p><a href="#install-on-windows">Install</a> · <a href="#features">Features</a> · <a href="#gallery">Gallery</a> · <a href="#tech-stack">Tech stack</a> · <a href="#run-from-source">Build</a></p>
+  <p><a href="#install-on-windows">Install</a> · <a href="#features">Features</a> · <a href="#gallery">Gallery</a> · <a href="#support">Support</a></p>
 </div>
 
 ## Overview
@@ -23,12 +23,13 @@ Detection, OCR, inpainting, and typesetting run on your computer. When you selec
 | Feature | What you can do |
 | --- | --- |
 | **Local detection and OCR** | Find bubbles and text regions, including vertical Japanese text, and read Japanese, Korean, and Chinese. |
-| **Translation providers** | Use OpenRouter, OpenAI, Anthropic, Gemini, Mistral, or an OpenAI-compatible endpoint. Set a model and glossary for your project. |
+| **Translation providers** | Use OpenRouter, OpenAI, Anthropic, Google Gemini, or a custom OpenAI-compatible endpoint. Test the selected model before translating. |
 | **Compare slider** | Slide between the aligned original and translated page to review lettering placement and cleaned artwork. |
 | **Bubble editor** | Edit wording, font, size, color, rotation, and position for individual bubbles. |
 | **Artwork restoration** | Recover original artwork with the restore brush or paint over leftover text with a custom color. |
-| **Batch and export** | Import images or ZIP archives, reorder pages, and export images, PDF, ZIP, or CBZ. Save editable work as a `.mirutl` project. |
-| **Illustrated onboarding** | Follow the first-run OpenRouter guide, then test your selected model in Settings. |
+| **Batch and export** | Paste a page or import images, ZIP, and CBZ archives. Reorder pages, export images, PDF, ZIP, or CBZ, and save editable work as a `.mirutl` project. |
+| **Translation history** | Browse recent jobs by thumbnail and resume at the first unfinished page. The panel shows four recent jobs by default and has a configurable display limit. |
+| **Language and onboarding** | Follow the interactive Studio walkthrough or the illustrated OpenRouter guide. The interface follows the device language for Indonesian and English, with English as the fallback. |
 
 ## Gallery
 
@@ -58,17 +59,19 @@ Detection, OCR, inpainting, and typesetting run on your computer. When you selec
 
 ## Install on Windows
 
-1. Download the [Windows x64 installer](https://github.com/Jailbirdss/MiruTL/releases/tag/v0.1.3) and run it. It installs a bundled Python CPU runtime and downloads OCR, detection, and inpainting models during setup.
+1. Download the [latest Windows x64 installer](https://github.com/Jailbirdss/MiruTL/releases/latest) and run it. It installs a bundled Python CPU runtime and downloads OCR, detection, and inpainting models during setup.
 2. Keep the connection open until setup finishes. A fresh setup downloads about 1 GB of models in addition to the installer. Rerunning setup reuses verified model files and resumes interrupted downloads where supported.
 3. Open MiruTL Studio. Follow the first-run guide or reopen it from **Settings**, under **API Key**. With OpenRouter, you can start with the [`openrouter/free` model](https://openrouter.ai/openrouter/free). Free providers apply usage limits.
-4. Choose source and target languages, then add a comic page, a batch, or a ZIP. Select the source language manually when you already know it, especially on pages with sparse or mixed text.
+4. Choose source and target languages, then add a comic page, a batch, or a ZIP or CBZ archive. Select the source language manually when you already know it, especially on pages with sparse or mixed text.
 5. Review the page in **Compare** or **Bubbles & Edit**, then export it.
 
-For custom providers, enter the OpenAI-compatible API base ending in `/v1` or the full chat completions URL. Use the exact model ID supplied by your provider. MiruTL stores its local models and working files in `%LOCALAPPDATA%\com.mirutl.studio`.
+For a custom provider, enter the OpenAI-compatible API base ending in `/v1` or the full chat completions URL. Use the provider's model ID and leave the access key blank if your local endpoint allows it. Custom glossary entries start empty while the translation engine still uses its bundled glossary. MiruTL stores its local models and working files in `%LOCALAPPDATA%\com.mirutl.studio`.
+
+To update an installed copy, select **Check for updates** in **Release notes**. **Install updates automatically when available** is off by default. If you enable it, MiruTL waits for active translation to finish. Starting with v0.1.7, MiruTL shows download progress and installation stages for updates it installs.
 
 ## Support
 
-Share reproducible bugs and feature requests on [GitHub Issues](https://github.com/Jailbirdss/MiruTL/issues). You can support development by [starring MiruTL](https://github.com/Jailbirdss/MiruTL), or through [Saweria](https://saweria.co/mornyehusband) and [Trakteer](https://trakteer.id/crosselle).
+Share reproducible bugs and feature requests on [GitHub Issues](https://github.com/Jailbirdss/MiruTL/issues) and support the project by [starring MiruTL](https://github.com/Jailbirdss/MiruTL). Supporters in Indonesia can use [Saweria](https://saweria.co/mornyehusband) or [Trakteer](https://trakteer.id/crosselle). [SociaBuzz](https://sociabuzz.com/jailbirds/tribe) supports contributions from Indonesia and abroad.
 
 ## License
 

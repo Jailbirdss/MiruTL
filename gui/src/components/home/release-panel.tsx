@@ -12,13 +12,18 @@ import type { UpdateProgress } from "./update-progress";
 import { ArrowRight, ArrowUpRight, Download, NotebookText, RefreshCw } from "lucide-react";
 
 const RELEASES = "https://github.com/Jailbirdss/MiruTL/releases";
-const APP_VERSION = process.env.NEXT_PUBLIC_MIRUTL_VERSION || "0.1.7";
+const APP_VERSION = process.env.NEXT_PUBLIC_MIRUTL_VERSION || "0.1.8";
 const AUTO_INSTALL = "mirutl_auto_install";
 const UPDATE_INTERVAL_MS = 15 * 60 * 1000;
 const announcedVersions = new Set<string>();
 const markUpdateShown = (version: string) => { announcedVersions.add(version); };
 
 const NOTES = [
+  {
+    version: "0.1.8",
+    en: ["Support MiruTL through SociaBuzz from Indonesia or abroad. Find the link in the support banner and About."],
+    id: ["Dukung MiruTL lewat SociaBuzz dari Indonesia atau luar negeri. Tautannya tersedia di banner dukungan dan menu Tentang."],
+  },
   {
     version: "0.1.7",
     en: [
