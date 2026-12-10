@@ -146,7 +146,7 @@ def archive_payload():
     partial = archive.with_suffix(".zip.tmp")
     runtime_digest = hashlib.sha256(b"MiruTL Windows runtime v1\0")
     with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
-        for path in sorted(payload.rglob("*")):
+        for path in sorted(payload.rglob("*"), key=lambda path: path.relative_to(payload).as_posix()):
             entry = path.relative_to(payload)
             if entry.parts[0] != "models" and path.is_file():
                 if entry.parts[0] in {"python", "fonts", "installer"}:
