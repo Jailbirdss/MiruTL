@@ -20,7 +20,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use minisign_verify::{PublicKey, Signature};
 use serde_json::{json, Value};
 use tauri::{ipc::Channel, AppHandle, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error as UpdaterError, Update, UpdaterExt};
 use windows_sys::Win32::{
     Foundation::WAIT_OBJECT_0,
     System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
@@ -64,7 +64,12 @@ pub(crate) async fn install_mirutl_update(
     let _ = progress.send(json!({ "phase": "connecting" }));
     let mut update = app
         .updater_builder()
-        .timeout(Duration::from_secs(600))
+        .timeout(Duration::from_secs(12))
+        .configure_client(|client| {
+            client
+                .connect_timeout(Duration::from_secs(15))
+                .read_timeout(Duration::from_secs(75))
+        })
         .build()
         .map_err(|error| error.to_string())?
         .check()
@@ -197,7 +202,12 @@ async fn download_package(update: &Update, progress: &Channel<Value>) -> Result<
             },
         )
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| match error {
+            UpdaterError::Reqwest(error) if error.is_timeout() => {
+                "The update server took too long to respond or stopped sending data.".into()
+            }
+            error => error.to_string(),
+        })?;
     if !bytes.starts_with(b"MZ") {
         return Err("The signed package is not a Windows executable.".into());
     }

@@ -12,13 +12,24 @@ import type { UpdateProgress } from "./update-progress";
 import { ArrowRight, ArrowUpRight, Download, NotebookText, RefreshCw } from "lucide-react";
 
 const RELEASES = "https://github.com/Jailbirdss/MiruTL/releases";
-const APP_VERSION = process.env.NEXT_PUBLIC_MIRUTL_VERSION || "0.1.9";
+const APP_VERSION = process.env.NEXT_PUBLIC_MIRUTL_VERSION || "0.1.10";
 const AUTO_INSTALL = "mirutl_auto_install";
 const UPDATE_INTERVAL_MS = 15 * 60 * 1000;
 const announcedVersions = new Set<string>();
 const markUpdateShown = (version: string) => { announcedVersions.add(version); };
 
 const NOTES = [
+  {
+    version: "0.1.10",
+    en: [
+      "The update dialog shows download speed and estimated time remaining. The estimate disappears while it waits for more data.",
+      "Update downloads can continue on slow connections. If the server stops sending data for 75 seconds, MiruTL ends that download attempt.",
+    ],
+    id: [
+      "Jendela pembaruan menampilkan kecepatan unduh dan perkiraan waktu tersisa. Perkiraan disembunyikan saat menunggu data.",
+      "Unduhan tetap berjalan di koneksi lambat. Jika server berhenti mengirim data selama 75 detik, MiruTL mengakhiri percobaan unduhan tersebut.",
+    ],
+  },
   {
     version: "0.1.9",
     en: [

@@ -23,7 +23,7 @@ Detection, OCR, inpainting, and typesetting run on your computer. When you selec
 | Feature | What you can do |
 | --- | --- |
 | **Local detection and OCR** | Find bubbles and text regions, including vertical Japanese text, and read Japanese, Korean, and Chinese. |
-| **Translation providers** | Use OpenRouter, OpenAI, Anthropic, Google Gemini, or a custom OpenAI-compatible endpoint. Test the selected model before translating. |
+| **Translation providers** | Use OpenRouter, OpenAI, Anthropic, Google Gemini, or a custom OpenAI-compatible endpoint. Test the selected model before translating. MiruTL retries temporary provider errors up to twice before you can retry the page manually. |
 | **Compare slider** | Slide between the aligned original and translated page to review lettering placement and cleaned artwork. |
 | **Bubble editor** | Edit wording, font, size, color, rotation, and position for individual bubbles. |
 | **Artwork restoration** | Recover original artwork with the restore brush or paint over leftover text with a custom color. |
@@ -68,6 +68,10 @@ Detection, OCR, inpainting, and typesetting run on your computer. When you selec
 For a custom provider, enter the OpenAI-compatible API base ending in `/v1` or the full chat completions URL. Use the provider's model ID and leave the access key blank if your local endpoint allows it. Custom glossary entries start empty while the translation engine still uses its bundled glossary. MiruTL stores its local models and working files in `%LOCALAPPDATA%\com.mirutl.studio`.
 
 To update an installed copy, select **Check for updates** in **Release notes**. **Install updates automatically when available** is off by default. If you enable it, MiruTL waits for active translation to finish. Starting with v0.1.7, MiruTL shows download progress and installation stages for updates it installs.
+
+Starting with v0.1.9, MiruTL can download a smaller package when the installed Python runtime and model files match the release. Earlier installations receive the full update once to record the runtime. MiruTL also falls back to the full package if the smaller download fails or its signature cannot be verified.
+
+Starting with v0.1.10, the update dialog shows download speed and estimated time remaining. If the server stops sending data for 75 seconds, MiruTL ends that download attempt. These changes apply to updates started from v0.1.10 or later.
 
 ## Support
 

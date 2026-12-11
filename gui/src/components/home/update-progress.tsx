@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowRight, Check, CircleAlert, Download, LoaderCircle, RefreshCw, ShieldCheck } from "lucide-react";
+import { useEffect, useEffectEvent, useState } from "react";
 import type { Lang } from "@/lib/i18n";
 
 const stages = {
@@ -50,6 +51,58 @@ const stepIndex: Record<UpdateProgress["phase"], number> = {
   connecting: 0, fallback: 0, downloading: 0, verifying: 1, preparing: 2, installing: 2,
   extracting: 2, extracting_app: 2, models: 2, finishing: 2, restarting: 3, complete: 4, failed: -1,
 };
+
+function DownloadMetrics({ lang, received, total }: { lang: Lang; received: number; total?: number | null }) {
+  const [measurement, setMeasurement] = useState<{ bytes: number; bytesPerSecond: number } | null>(null);
+  const readReceived = useEffectEvent(() => received);
+
+  useEffect(() => {
+    const samples = [{ time: performance.now(), bytes: readReceived() }];
+    const timer = window.setInterval(() => {
+      const time = performance.now();
+      const bytes = readReceived();
+      if (bytes < samples[samples.length - 1].bytes) {
+        samples.splice(0, samples.length, { time, bytes });
+        setMeasurement(null);
+        return;
+      }
+
+      while (samples.length > 1 && samples[1].time <= time - 5000) samples.shift();
+      const oldest = samples[0];
+      const bytesPerSecond = (bytes - oldest.bytes) * 1000 / (time - oldest.time);
+      setMeasurement({ bytes, bytesPerSecond });
+      samples.push({ time, bytes });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  if (!measurement) return null;
+
+  const { bytes, bytesPerSecond } = measurement;
+  const isEn = lang === "en";
+  const format = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
+  const useMiB = bytesPerSecond >= 1024 ** 2;
+  const speed = `${format.format(bytesPerSecond / (useMiB ? 1024 ** 2 : 1024))} ${useMiB ? "MiB/s" : "KiB/s"}`;
+  const secondsLeft = bytesPerSecond > 0 && total && total > bytes
+    ? (total - bytes) / bytesPerSecond : null;
+  let estimate: string | null = null;
+  if (secondsLeft !== null) {
+    const unit = secondsLeft >= 3600 ? "hour" : secondsLeft >= 60 ? "minute" : "second";
+    const secondsPerUnit = unit === "hour" ? 3600 : unit === "minute" ? 60 : 1;
+    const duration = new Intl.NumberFormat(lang, { style: "unit", unit, unitDisplay: "long" })
+      .format(Math.ceil(secondsLeft / secondsPerUnit));
+    estimate = isEn ? `About ${duration} left` : `Sekitar ${duration} lagi`;
+  }
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs tabular-nums text-[var(--fg-muted)]">
+      <span>{speed}</span>
+      {bytesPerSecond === 0
+        ? <span>{isEn ? "Waiting for download data…" : "Menunggu data unduhan…"}</span>
+        : estimate && <span>{estimate}</span>}
+    </div>
+  );
+}
 
 export function UpdateProgressCard({ lang, version, current, progress, onClose, onRetry }: {
   lang: Lang;
@@ -109,6 +162,9 @@ export function UpdateProgressCard({ lang, version, current, progress, onClose, 
                 ? <div className="h-full rounded-full bg-[var(--accent-600)] transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${complete ? 100 : percent}%` }} />
                 : <div className="mirutl-update-indeterminate h-full w-1/3 rounded-full bg-[var(--accent-600)]" />}
             </div>
+            {phase === "downloading" && received !== undefined && (
+              <DownloadMetrics lang={lang} received={received} total={total} />
+            )}
           </div>
         )}
         {failed && detail && (
